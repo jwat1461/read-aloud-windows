@@ -9,6 +9,7 @@ voice, speed and volume, or to stop whatever is being read.
     Ctrl+Alt+S   summary mode, on / off
     Ctrl+Alt+B   brief the selection once, without touching summary mode
     Ctrl+Alt+F   read the full untrimmed source of the current item
+    Ctrl+Alt+L   replay the last thing spoken, as it was spoken
     Ctrl+Alt+N   skip to the next queued item
     Ctrl+Alt+P   pause / resume
     Ctrl+Alt+X   stop
@@ -70,6 +71,7 @@ HOTKEY_NEXT = 6
 HOTKEY_SUMMARY = 7
 HOTKEY_FULL = 8
 HOTKEY_BRIEF = 9
+HOTKEY_REPLAY = 10
 
 _MODS = tray.MOD_CONTROL | tray.MOD_ALT | tray.MOD_NOREPEAT
 
@@ -81,6 +83,7 @@ HOTKEYS = {
     HOTKEY_SUMMARY: (_MODS, ord("S"), "Ctrl+Alt+S", "Summary mode on/off"),
     HOTKEY_BRIEF: (_MODS, ord("B"), "Ctrl+Alt+B", "Brief the selection"),
     HOTKEY_FULL: (_MODS, ord("F"), "Ctrl+Alt+F", "Read the full source"),
+    HOTKEY_REPLAY: (_MODS, ord("L"), "Ctrl+Alt+L", "Replay last spoken"),
     HOTKEY_PAUSE: (_MODS, ord("P"), "Ctrl+Alt+P", "Pause / resume"),
     HOTKEY_STOP: (_MODS, ord("X"), "Ctrl+Alt+X", "Stop"),
 }
@@ -320,6 +323,10 @@ class GlobalReader(tk.Tk):
         self._capture_brief = False
         # Spoken after the last sentence of a brief, then cleared.
         self.brief_trailer: str | None = None
+        # The last thing actually spoken, kept for Ctrl+Alt+L. In memory only,
+        # like the duplicate window and for the same reason: a record of what
+        # you have heard that survived a restart would be a reading history.
+        self.last_spoken: dict | None = None
 
         # One scorer for this process, so the hotkey and the auto-read queue
         # cannot drift apart, and so the duplicate window actually spans presses:
@@ -523,6 +530,7 @@ class GlobalReader(tk.Tk):
             summary_mode=bool(self.prefs["summary_mode"]),
             queued=len(self.auto_queue),
             queue_dropped=self.queue_dropped,
+            can_replay=self.last_spoken is not None,
         )
 
     # -------------------------------------------------------------- settings
@@ -896,6 +904,72 @@ class GlobalReader(tk.Tk):
             self.scope = f"{scope} summary"
         else:
             self.scope = scope
+        # Everything a replay needs, copied rather than referenced: the fields
+        # below are consumed as they are spoken. Stored after the early
+        # returns above, so a duplicate or an empty plan leaves the previous
+        # read replayable -- "Same as the last brief" is a notice, not output.
+        self.last_spoken = {
+            "pieces": list(self.pieces),
+            "cue": self.cue_pending,
+            "brief": self._brief,
+            "trailer": self.brief_trailer,
+            "scope": self.scope,
+            # What it sounded like at the time, for the replay log only. A
+            # replay plays at whatever speed is set now: the speed control is
+            # what you reach for when a read went past too fast, and a replay
+            # that ignored it would be the one useless thing it could do.
+            "voice": self.prefs["voice"],
+            "rate": int(self.prefs["rate"]),
+        }
+        self._sync_buttons()
+        self._speak_current()
+
+    def replay_last(self) -> None:
+        """Ctrl+Alt+L -- say the last thing spoken again, exactly as it was.
+
+        Playback, not a read: nothing is captured, nothing is summarized, and
+        no score row is written, because the scorer is never asked. `plan()` is
+        not on this path at all, which is also why the duplicate window neither
+        trips nor refreshes -- a replay is not a second look at the text.
+
+        The stored read survives being replayed, so pressing it twice says the
+        same thing twice. A new brief or full read is what replaces it.
+        """
+        if self.last_spoken is None:
+            self._set_status("Nothing to replay")
+            self.engine.speak(reading.NOTHING_TO_REPLAY)
+            return
+
+        stored = self.last_spoken
+        if self.state_name != "idle":
+            self.engine.stop()
+            # advance=False, the way a brief and a full read interrupt: the
+            # auto-read queue keeps its place rather than jumping one on.
+            self._finish(advance=False)
+
+        # Copied out, not consumed. _speak_current() clears the cue and the
+        # trailer as it uses them, so a replay reading them in place could be
+        # pressed exactly once before it started dropping its own framing.
+        self.pieces = list(stored["pieces"])
+        self.cue_pending = stored["cue"]
+        self.brief_trailer = stored["trailer"]
+        self._brief = stored["brief"]
+        self.index = 0
+        self.state_name = "speaking"
+        self.scope = f"{stored['scope']} (replay)"
+        summarize.log_run(
+            {
+                "timestamp": summarize.now_iso(),
+                "event": "replay",
+                "source": "hotkey",
+                "mode": "brief" if stored["brief"] else "read",
+                "sentence_count": len(stored["pieces"]),
+                "voice_at_capture": stored["voice"],
+                "rate_at_capture": stored["rate"],
+                "rate_now": int(self.prefs["rate"]),
+            },
+            self.summarizer.log_path,
+        )
         self._sync_buttons()
         self._speak_current()
 
@@ -1027,6 +1101,8 @@ class GlobalReader(tk.Tk):
             self.brief_selection()
         elif hotkey_id == HOTKEY_FULL:
             self.read_full_source()
+        elif hotkey_id == HOTKEY_REPLAY:
+            self.replay_last()
         elif hotkey_id == HOTKEY_PAUSE:
             self.toggle_pause()
         elif hotkey_id == HOTKEY_STOP:
@@ -1049,6 +1125,8 @@ class GlobalReader(tk.Tk):
             self.brief_clipboard()
         elif command == tray.CMD_FULL:
             self.read_full_source()
+        elif command == tray.CMD_REPLAY:
+            self.replay_last()
         elif command == tray.CMD_PAUSE:
             self.toggle_pause()
         elif command == tray.CMD_STOP:

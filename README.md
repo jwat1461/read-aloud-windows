@@ -78,6 +78,7 @@ way. From then on, in **any** application:
 | `Ctrl+Alt+S` | Summary mode — on / off |
 | `Ctrl+Alt+B` | Brief the selection **once**, without changing the mode |
 | `Ctrl+Alt+F` | Read the full untrimmed source of the current item |
+| `Ctrl+Alt+L` | Replay the last thing spoken, exactly as it was spoken |
 | `Ctrl+Alt+N` | Skip to the next queued item |
 | `Ctrl+Alt+P` | Pause / resume |
 | `Ctrl+Alt+X` | Stop (also empties the auto-read queue) |
@@ -166,6 +167,29 @@ ask for it. Four things send text through unsummarized and read it as it is:
 The duplicate window is in memory only and never written down: a record of what
 you have read that survived a restart would be a reading history, and this app
 does not keep one.
+
+### Replay the last thing
+
+You looked away, or the room got loud, and the brief is gone. Press
+`Ctrl+Alt+L`, or pick **Replay last** from the tray menu, and the last thing
+spoken is said again word for word — the same sentences, the same **"Brief:"**
+opener and the same **"End of brief. 4 sentences from 22."** trailer.
+
+It is playback, not a second read. Nothing is captured, nothing is
+re-summarized, and the scorer is never asked, so a replay writes no score row
+and neither trips nor refreshes the ten-minute duplicate window. Replaying
+does not use the stored text up: press it twice and you hear the same brief
+twice. A new `Ctrl+Alt+B` or `Ctrl+Alt+F` is what replaces it.
+
+A replay plays at whatever **speed is set now**, not the speed it was first
+read at — the speed slider is the thing you reach for when a read went past
+too fast, and a replay that ignored it would be the one useless thing it could
+do. `Ctrl+Alt+X` stops a replay like any other read. If nothing has been
+spoken yet it says **"Nothing to replay"** out loud rather than doing nothing:
+silence is exactly what this reader looks like when it is broken.
+
+Like the duplicate window, the stored read is in memory only and never written
+down. Quitting forgets it.
 
 Some things are read as they arrived, with no cue: anything under four sentences
 or sixty words, source code, a bare URL, and a list of short lines. Inside
@@ -400,7 +424,7 @@ powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Quiet     # no sound, no
 powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Browser   # extension DOM suite
 ```
 
-301 tests across eight suites:
+308 tests across eight suites:
 
 | Suite | Tests | What it covers |
 |---|---|---|
@@ -410,7 +434,7 @@ powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Browser   # extension DO
 | `parity` | 5 | The Python and JavaScript chunkers produce identical sentences |
 | `engine` | 11 | Live round trip against the PowerShell SAPI server, including WAV output |
 | `app` | 25 | Drives the real Tk window: playback, highlighting, seeking, settings, the summary pane |
-| `global` | 84 | Real system hotkeys and tray icon, menu commands, clipboard capture and contention, auto-read and its queue, single-instance guard, window-class lifetime, summary mode, the brief and its duplicate guard |
+| `global` | 91 | Real system hotkeys and tray icon, menu commands, clipboard capture and contention, auto-read and its queue, single-instance guard, window-class lifetime, summary mode, the brief and its duplicate guard, replay |
 | `dom` | 18 | Extension text extraction, DOM range mapping and highlighting, in Chrome |
 
 `summary` and `model` are silent and need nothing running: the Ollama tests

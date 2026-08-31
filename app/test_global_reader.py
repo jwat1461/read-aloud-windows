@@ -58,6 +58,13 @@ user32.GetClassInfoW.argtypes = [
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 
+user32.GetMenuState.restype = wintypes.UINT
+user32.GetMenuState.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.UINT]
+user32.DestroyMenu.argtypes = [wintypes.HMENU]
+MF_BYCOMMAND = 0x0000
+# What GetMenuState returns for a command that is not in the menu at all.
+MENU_ITEM_MISSING = 0xFFFFFFFF
+
 
 def window_class_exists(name) -> bool:
     """True while `name` is still registered against this process."""
@@ -1005,6 +1012,139 @@ class GlobalReaderBehaviour(unittest.TestCase):
             self.assertIn(sentence, said)
         self.assertTrue(after[0].startswith(reading.BRIEF_CUE))
         self.assertIn("End of brief.", after[-1])
+
+    # ------------------------------------------------------ replay (Ctrl+Alt+L)
+
+    def _log_rows(self):
+        return [json.loads(line) for line
+                in self.app.summarizer.log_path.read_text("utf-8").splitlines()
+                if line.strip()]
+
+    def _replay_and_drain(self):
+        """Replay, and return only what this replay handed the engine.
+
+        Sliced from a mark rather than trusting a fresh list: _record_engine()
+        wraps whatever is already wrapped, so an earlier recorder keeps
+        collecting and two of them cannot be told apart by identity.
+        """
+        uttered = self._record_engine()
+        mark = len(uttered)
+        self.app.replay_last()
+        pump(self.app, 45, lambda: self.app.state_name == "idle")
+        self.assertEqual(self.app.state_name, "idle", "the replay wedged")
+        return list(uttered[mark:])
+
+    def _menu_state(self, command):
+        """The real popup menu's flags for one command.
+
+        Built through the tray's own builder rather than asserted on the
+        snapshot: the snapshot saying can_replay is not the same claim as the
+        menu actually offering the item, and it is the menu the user clicks.
+        """
+        menu, submenus = self.app.tray._build_menu()
+        try:
+            return user32.GetMenuState(menu, command, MF_BYCOMMAND)
+        finally:
+            # Destroying the parent takes the submenus with it, but only
+            # those actually attached to it; be explicit rather than leak
+            # a menu handle per call in a suite that calls this often.
+            user32.DestroyMenu(menu)
+            for handle in submenus:
+                user32.DestroyMenu(handle)
+
+    def test_the_tray_offers_replay_only_once_something_has_been_spoken(self):
+        state = self._menu_state(tray.CMD_REPLAY)
+        self.assertNotEqual(state, MENU_ITEM_MISSING,
+                            "there is no Replay item in the tray menu")
+        self.assertTrue(state & tray.MF_GRAYED,
+                        "replay was offered with nothing stored to replay")
+
+        self._brief_and_drain(SUMMARY_FIXTURE)
+        self.app._push_snapshot()
+        self.assertFalse(self._menu_state(tray.CMD_REPLAY) & tray.MF_GRAYED,
+                         "replay stayed greyed out after a brief")
+
+    def test_a_replay_hands_the_engine_the_identical_text(self):
+        """Equality, not "something came out": a replay that dropped the cue or
+        the trailer would still make noise, and noise is what a listener cannot
+        tell from the real thing."""
+        first = self._brief_and_drain(SUMMARY_FIXTURE)
+        self.assertTrue(first, "the brief never reached the engine")
+        self.assertTrue(first[0].startswith(reading.BRIEF_CUE))
+
+        self.assertEqual(self._replay_and_drain(), first,
+                         "the replay was not word for word what was said")
+
+    def test_replaying_twice_says_the_same_thing_twice(self):
+        """A replay is playback, so it must not consume what it plays."""
+        first = self._brief_and_drain(SUMMARY_FIXTURE)
+        self.assertEqual(self._replay_and_drain(), first)
+        self.assertEqual(self._replay_and_drain(), first,
+                         "the second replay was not the same as the first")
+
+    def test_a_replay_can_be_stopped_and_replayed_again(self):
+        """Ctrl+Alt+X has to stop a replay like any other read, and stopping one
+        must not be what empties the store."""
+        first = self._brief_and_drain(SUMMARY_FIXTURE)
+
+        self.app.replay_last()
+        self.assertEqual(self.app.state_name, "speaking", "the replay never started")
+        self.app.stop()
+        pump(self.app, 5, lambda: self.app.state_name == "idle")
+        self.assertEqual(self.app.state_name, "idle", "stop did not stop the replay")
+
+        self.assertEqual(self._replay_and_drain(), first,
+                         "the replay after a stop was not intact")
+
+    def test_replay_with_nothing_stored_says_so_out_loud(self):
+        """The empty case is the one that must never be silent: silence is
+        exactly what the reader looks like when it is broken."""
+        self.assertIsNone(self.app.last_spoken, "something was stored already")
+        uttered = self._record_engine()
+        self.app.replay_last()
+        self.app.update()
+        self.assertEqual(uttered, [reading.NOTHING_TO_REPLAY])
+        self.assertEqual(self.app.state_name, "idle")
+
+    def test_a_new_brief_replaces_what_a_replay_says(self):
+        other = (
+            "The venue put its rate up in March and the increase is not "
+            "sustainable past the summer. We are late filing the annual return "
+            "and the deadline has already passed once. The treasurer is away "
+            "until the end of the month, which leaves nobody able to sign the "
+            "cheque. Attendance has held up well since the spring and the "
+            "group has grown noticeably. Two people asked about transport, "
+            "which we still cannot help with. We should decide about the venue "
+            "before September or lose the slot entirely."
+        )
+        first = self._brief_and_drain(SUMMARY_FIXTURE)
+        second = self._brief_and_drain(other)
+        self.assertNotEqual(first, second, "the two fixtures brief the same")
+
+        self.assertEqual(self._replay_and_drain(), second,
+                         "the replay said the older read")
+
+    def test_a_replay_writes_no_new_score_row(self):
+        """Replay is playback, not a read. The scorer is never asked, so the
+        tuning log must not gain a row that says it was."""
+        self._brief_and_drain(SUMMARY_FIXTURE)
+        rows_before = self._log_rows()
+        before = [r for r in rows_before if r.get("event") == "summary"]
+        self.assertTrue(before, "the brief itself logged nothing to compare against")
+        # A delta, not a count: the whole module shares one scratch log, so
+        # every sibling test's replay is already sitting in this file.
+        replays_before = len([r for r in rows_before if r.get("event") == "replay"])
+
+        self._replay_and_drain()
+
+        rows = self._log_rows()
+        self.assertEqual([r for r in rows if r.get("event") == "summary"], before,
+                         "the replay wrote a summary score row")
+        replays = [r for r in rows if r.get("event") == "replay"]
+        self.assertEqual(len(replays) - replays_before, 1,
+                         "the replay wrote no lightweight event, or more than one")
+        self.assertEqual(replays[0]["mode"], "brief")
+        self.assertEqual(replays[0]["rate_now"], int(self.app.prefs["rate"]))
 
     def test_the_suite_never_writes_the_real_settings_file(self):
         """A test run must not be able to leave the installed reader muted."""

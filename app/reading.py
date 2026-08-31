@@ -49,6 +49,11 @@ DUPLICATE = "Same as the last brief."
 # Said when there is nothing to work with at all.
 NOTHING = "Nothing to brief."
 
+# Said when replay is pressed before anything has been spoken. Saying so is
+# the whole point: silence is exactly what the reader looks like when it is
+# broken, so an empty history has to sound different from a fault.
+NOTHING_TO_REPLAY = "Nothing to replay."
+
 
 @dataclass(frozen=True)
 class ReadingPlan:

@@ -82,6 +82,7 @@ CMD_NEXT = 8
 CMD_SUMMARY = 9
 CMD_FULL = 10
 CMD_BRIEF = 11
+CMD_REPLAY = 12
 CMD_VOICE_BASE = 1000
 CMD_RATE_BASE = 2000
 CMD_VOLUME_BASE = 3000
@@ -246,6 +247,7 @@ class TrayBackend(threading.Thread):
             "summary_mode": False,
             "queued": 0,
             "queue_dropped": False,
+            "can_replay": False,
         }
         # WNDPROC must outlive the window or Windows calls into freed memory.
         self._wndproc = WNDPROC(self._on_message)
@@ -319,6 +321,12 @@ class TrayBackend(threading.Thread):
         )
         user32.AppendMenuW(
             menu, MF_STRING, CMD_FULL, "Read full text\tCtrl+Alt+F"
+        )
+        user32.AppendMenuW(
+            menu,
+            MF_STRING | (0 if snap.get("can_replay") else MF_GRAYED),
+            CMD_REPLAY,
+            "Replay last\tCtrl+Alt+L",
         )
         user32.AppendMenuW(
             menu,
