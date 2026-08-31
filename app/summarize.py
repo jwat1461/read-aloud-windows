@@ -52,7 +52,7 @@ import os
 import re
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -887,6 +887,11 @@ class SummaryResult:
     n_input: int
     n_output: int
     bypass: str | None = None
+    # Where the kept sentences sat in the source, for a caller recording an
+    # example to tune against. Empty on every bypass, because a pass-through
+    # chose nothing -- there is a difference between "kept them all" and
+    # "picked them all", and only the second is worth learning from.
+    indices: list[int] = field(default_factory=list)
 
     @property
     def summarized(self) -> bool:
@@ -931,6 +936,17 @@ class ExtractiveSummarizer(Summarizer):
         self.budget = DEFAULT_BUDGET if budget is None else budget
         self._clock = time.monotonic if clock is None else clock
         self._seen: dict[str, float] = {}
+
+    @property
+    def effective_rules(self) -> dict:
+        """The rules this scorer actually scores with.
+
+        `rules=None` does not mean "no rules": score_detail() reads the
+        stored file when it sees one, so anything recording what produced
+        a pick has to resolve it the same way rather than writing down a
+        None that means nothing later.
+        """
+        return load_rules() if self.rules is None else self.rules
 
     # ------------------------------------------------------------ duplicates
 
@@ -1007,7 +1023,8 @@ class ExtractiveSummarizer(Summarizer):
         self._log(text, sentences, None, chosen, scores, breakdown, keep,
                   missed=missed)
         picked = [sentences[i] for i in chosen]
-        return SummaryResult(picked, len(sentences), len(picked), None)
+        return SummaryResult(picked, len(sentences), len(picked), None,
+                             indices=list(chosen))
 
     def _log(self, text, sentences, reason, chosen, scores, breakdown, keep,
              missed=None) -> None:

@@ -39,10 +39,12 @@ from ctypes import wintypes
 from pathlib import Path
 from tkinter import ttk
 
+import chunker
 import reading
 import settings
 import summarize
 import tray
+import training
 from speech_engine import SpeechEngine, SpeechError
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -327,6 +329,14 @@ class GlobalReader(tk.Tk):
         # like the duplicate window and for the same reason: a record of what
         # you have heard that survived a restart would be a reading history.
         self.last_spoken: dict | None = None
+        # The opt-in training corpus. `last_training` is the example the
+        # menu would save if asked, and is None whenever there is nothing
+        # worth saving -- see speak(). Nothing here writes to disk until
+        # somebody picks the menu item.
+        self.corpus_path = training.corpus_path()
+        self.training_count = training.count(self.corpus_path)
+        self.last_training: dict | None = None
+        self._last_saved_id: str | None = None
 
         # One scorer for this process, so the hotkey and the auto-read queue
         # cannot drift apart, and so the duplicate window actually spans presses:
@@ -531,6 +541,9 @@ class GlobalReader(tk.Tk):
             queued=len(self.auto_queue),
             queue_dropped=self.queue_dropped,
             can_replay=self.last_spoken is not None,
+            can_save_training=self.last_training is not None,
+            can_rate_training=self._last_saved_id is not None,
+            training_records=self.training_count,
         )
 
     # -------------------------------------------------------------- settings
@@ -921,6 +934,18 @@ class GlobalReader(tk.Tk):
             "voice": self.prefs["voice"],
             "rate": int(self.prefs["rate"]),
         }
+
+        # An example is only worth tuning against when the scorer actually
+        # chose. A bypass kept everything, and the model tier writes new
+        # sentences rather than picking source ones, so neither leaves
+        # indices behind and neither can be saved.
+        self.last_training = None
+        if plan.summarized and plan.indices:
+            self.last_training = {
+                "sentences": [t for _s, _e, t in chunker.chunks(plan.source)],
+                "selected": list(plan.indices),
+                "mode": "brief" if brief else "summary",
+            }
         self._sync_buttons()
         self._speak_current()
 
@@ -972,6 +997,78 @@ class GlobalReader(tk.Tk):
         )
         self._sync_buttons()
         self._speak_current()
+
+    # -------------------------------------------------------------- training
+
+    def save_last_for_training(self) -> None:
+        """The tray item. One record, for the read just heard.
+
+        No hotkey, on purpose: an accidental save writes down text somebody
+        never meant to keep, and that is a far worse failure than having to
+        reach for the menu.
+        """
+        if self.last_training is None:
+            self._set_status("Nothing to save for training")
+            return
+        try:
+            self._last_saved_id = training.save(
+                self.last_training["sentences"],
+                self.last_training["selected"],
+                self.last_training["mode"],
+                self.summarizer.effective_rules,
+                self.corpus_path,
+            )
+        except OSError as exc:
+            self._set_status(f"Could not write the training corpus: {exc}")
+            return
+        self.training_count = training.count(self.corpus_path)
+        # Never silently: a save that looks like nothing happened gets pressed
+        # again, and the second press is a duplicate record nobody wanted.
+        message = f"Saved, {self.training_count} records"
+        self.tray.notify("Read Aloud Anywhere", message)
+        self._set_status(message)
+
+    def rate_last_save(self, rating: str) -> None:
+        """Appended as its own line, never edited into the record it rates."""
+        if self._last_saved_id is None:
+            self._set_status("Nothing saved to rate")
+            return
+        try:
+            training.rate(self._last_saved_id, rating, self.corpus_path)
+        except OSError as exc:
+            self._set_status(f"Could not write the training corpus: {exc}")
+            return
+        self.tray.notify("Read Aloud Anywhere", f"Last save rated {rating}")
+        self._set_status(f"Last save rated {rating}")
+
+    def purge_training_corpus(self) -> None:
+        if not self.corpus_path.exists():
+            self._set_status("There is no training corpus to purge")
+            return
+        if not self._confirm_purge(training.count(self.corpus_path)):
+            return
+        training.purge(self.corpus_path)
+        self.training_count = 0
+        self._last_saved_id = None
+        self.tray.notify("Read Aloud Anywhere", "Training corpus deleted")
+        self._set_status("Training corpus deleted")
+
+    def _confirm_purge(self, records: int) -> bool:
+        """Asked before deleting: the corpus holds source text that exists
+        nowhere else the app can reach, so this is the one delete here that
+        cannot be undone by reading something again."""
+        from tkinter import messagebox
+
+        return bool(
+            messagebox.askyesno(
+                "Delete training corpus",
+                f"Delete all {records} saved training records?\n\n"
+                "The source text saved in them goes too, and this cannot be "
+                "undone.",
+                icon="warning",
+                parent=self,
+            )
+        )
 
     def _speak_current(self) -> None:
         if not (0 <= self.index < len(self.pieces)):
@@ -1127,6 +1224,14 @@ class GlobalReader(tk.Tk):
             self.read_full_source()
         elif command == tray.CMD_REPLAY:
             self.replay_last()
+        elif command == tray.CMD_TRAIN_SAVE:
+            self.save_last_for_training()
+        elif command == tray.CMD_TRAIN_GOOD:
+            self.rate_last_save("good")
+        elif command == tray.CMD_TRAIN_BAD:
+            self.rate_last_save("bad")
+        elif command == tray.CMD_TRAIN_PURGE:
+            self.purge_training_corpus()
         elif command == tray.CMD_PAUSE:
             self.toggle_pause()
         elif command == tray.CMD_STOP:

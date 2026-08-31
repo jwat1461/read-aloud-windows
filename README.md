@@ -270,6 +270,65 @@ resident it returns in well under a second, but a cold or wedged one can hold
 the window for up to the 20-second read timeout. That is the cost of the opt-in
 tier, and the reason the default is a summarizer that cannot stall at all.
 
+### Training capture — opt-in, and off
+
+Tuning the weights by hand against a log of scores gets you a long way, but
+eventually you want examples: this passage, these sentences, that was the right
+call. Keeping examples means keeping the source text, which is the one thing the
+rest of this app refuses to do — the duplicate window, the replay store and the
+score log are all built specifically not to become a record of what you have
+read.
+
+So capture is **off, per document, and explicit**. Nothing about ordinary use
+writes source text to disk, ever. After a brief plays, **Training → Save last
+brief for training** in the tray menu writes one record to
+
+```
+%APPDATA%\ReadAloud\training\corpus.jsonl
+```
+
+and says **"Saved, 14 records"** so a save is never silent. There is deliberately
+**no hotkey**: an accidental save writes down text you never meant to keep, which
+is a much worse failure than having to reach for the menu.
+
+The item is greyed out unless there is something worth saving. That means no
+read yet — and also a brief that **bypassed**, because a pass-through kept every
+sentence rather than choosing any, so there are no picks to learn from. A summary
+from the optional Ollama tier is greyed out for the same reason: it writes new
+sentences instead of choosing source ones, so it has no indices to record.
+
+**Rate last save: good / bad** appends a verdict. It arrives as its own line
+naming the record's id rather than being edited into the record, because
+rewriting a line in place is how a corpus gets truncated by a crash halfway
+through a write. Fold by id when you read it back: the last rating for an id
+wins.
+
+**Purge training corpus** deletes the file after a confirmation. It is the one
+delete here that cannot be undone by reading something again.
+
+One record looks like this — the whole source, split, plus which sentences were
+picked out of it:
+
+```json
+{"event": "corpus", "schema": 1, "id": "9f2c…", "timestamp": "2026-08-31T12:41:02+00:00",
+ "sentences": ["The migration failed twice overnight…", "We are blocked on…"],
+ "selected": [0, 2, 4], "n_sentences": 8, "mode": "brief",
+ "rules_sha256": "3f9c…", "rules_version": 4, "rating": null}
+```
+
+The sentences are stored **split**, not as one blob, and `selected` indexes into
+that list. Storing one blob and re-splitting at tuning time would silently
+re-map every historical example the first time the chunker changed.
+`rules_sha256` fingerprints the weights actually in effect — `rules_version`
+alone is a schema number, and two people on version 4 can be running completely
+different weights.
+
+`corpus.jsonl` is covered by `.gitignore`. The app writes it under `%APPDATA%`,
+outside the tree, so that rule is there for the other way one could reach a
+commit: a test or a script run from inside the repo writing a corpus relative to
+its working directory. The suite has a test that runs from `app\` and asserts no
+file appears, either place.
+
 ### The tray icon
 
 **Right-click the W by the clock** to change things without opening anything:
@@ -281,6 +340,10 @@ tier, and the reason the default is a summarizer that cannot stall at all.
 - **Summary mode** — tick it and you hear the pain points only; `Ctrl+Alt+S`
 - **Brief me** — summarize the clipboard once, leaving the mode alone;
   `Ctrl+Alt+B`
+- **Replay last** — say the last thing again, word for word; `Ctrl+Alt+L`
+- **Training** — save the last brief as a tuning example, rate it, or purge
+  the corpus. Off by default, no hotkey, and nothing here is written without
+  a click
 - Read selection · Read clipboard · Read full text · Pause · Skip to next · **Stop reading**
 - Open Read Aloud · Quit
 
@@ -424,7 +487,7 @@ powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Quiet     # no sound, no
 powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Browser   # extension DOM suite
 ```
 
-308 tests across eight suites:
+315 tests across eight suites:
 
 | Suite | Tests | What it covers |
 |---|---|---|
@@ -434,7 +497,7 @@ powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Browser   # extension DO
 | `parity` | 5 | The Python and JavaScript chunkers produce identical sentences |
 | `engine` | 11 | Live round trip against the PowerShell SAPI server, including WAV output |
 | `app` | 25 | Drives the real Tk window: playback, highlighting, seeking, settings, the summary pane |
-| `global` | 91 | Real system hotkeys and tray icon, menu commands, clipboard capture and contention, auto-read and its queue, single-instance guard, window-class lifetime, summary mode, the brief and its duplicate guard, replay |
+| `global` | 98 | Real system hotkeys and tray icon, menu commands, clipboard capture and contention, auto-read and its queue, single-instance guard, window-class lifetime, summary mode, the brief and its duplicate guard, replay, training capture |
 | `dom` | 18 | Extension text extraction, DOM range mapping and highlighting, in Chrome |
 
 `summary` and `model` are silent and need nothing running: the Ollama tests

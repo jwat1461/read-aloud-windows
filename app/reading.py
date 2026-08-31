@@ -76,6 +76,10 @@ class ReadingPlan:
     bypass: str | None = None
     n_input: int = 0
     n_output: int = 0
+    # Which source sentences were picked, when picking happened. Empty for a
+    # bypass and empty for a model summary, which writes new sentences rather
+    # than choosing existing ones and so has no indices to report.
+    indices: list[int] = field(default_factory=list)
 
     @property
     def sentences(self) -> list[str]:
@@ -201,6 +205,7 @@ def plan(
                 fell_back=fell_back,
                 n_input=result.n_input if result else len(spans),
                 n_output=result.n_output if result else len(kept),
+                indices=list(result.indices) if result else [],
             )
         # Summarizer declined — too short to be worth it, a duplicate, or a
         # table. Fall through so an ordinary bypass stays indistinguishable from

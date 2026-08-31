@@ -24,3 +24,11 @@ extension.crx
 # updates as you — so it never goes in a commit, public repo or not.
 extension.pem
 *.pem
+
+# Opt-in training corpus. It holds the source text of whatever was saved for
+# tuning -- the one thing the rest of this app refuses to write down. The app
+# writes it under %APPDATA%, outside the tree, so this rule is here for the
+# other way it could land in a commit: a test or a script run from inside the
+# repo writing one relative to its working directory. Unanchored on purpose,
+# so it matches at any depth.
+corpus.jsonl

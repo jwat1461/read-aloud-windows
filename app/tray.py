@@ -83,6 +83,10 @@ CMD_SUMMARY = 9
 CMD_FULL = 10
 CMD_BRIEF = 11
 CMD_REPLAY = 12
+CMD_TRAIN_SAVE = 13
+CMD_TRAIN_GOOD = 14
+CMD_TRAIN_BAD = 15
+CMD_TRAIN_PURGE = 16
 CMD_VOICE_BASE = 1000
 CMD_RATE_BASE = 2000
 CMD_VOLUME_BASE = 3000
@@ -248,6 +252,9 @@ class TrayBackend(threading.Thread):
             "queued": 0,
             "queue_dropped": False,
             "can_replay": False,
+            "can_save_training": False,
+            "can_rate_training": False,
+            "training_records": 0,
         }
         # WNDPROC must outlive the window or Windows calls into freed memory.
         self._wndproc = WNDPROC(self._on_message)
@@ -371,10 +378,35 @@ class TrayBackend(threading.Thread):
             user32.AppendMenuW(volume_menu, flags, CMD_VOLUME_BASE + i, label)
         user32.AppendMenuW(menu, MF_POPUP, volume_menu, "Volume")
 
+        # --- Training ---
+        # Its own submenu, and no accelerators on any of it: capture is
+        # meant to cost a deliberate click. Nothing in here is reachable
+        # from the keyboard by design.
+        training_menu = user32.CreatePopupMenu()
+        user32.AppendMenuW(
+            training_menu,
+            MF_STRING | (0 if snap.get("can_save_training") else MF_GRAYED),
+            CMD_TRAIN_SAVE,
+            "Save last brief for training",
+        )
+        rateable = MF_STRING | (0 if snap.get("can_rate_training") else MF_GRAYED)
+        user32.AppendMenuW(training_menu, rateable, CMD_TRAIN_GOOD,
+                           "Rate last save: good")
+        user32.AppendMenuW(training_menu, rateable, CMD_TRAIN_BAD,
+                           "Rate last save: bad")
+        user32.AppendMenuW(training_menu, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(
+            training_menu,
+            MF_STRING | (0 if snap.get("training_records") else MF_GRAYED),
+            CMD_TRAIN_PURGE,
+            f"Purge training corpus ({snap.get('training_records', 0)})…",
+        )
+        user32.AppendMenuW(menu, MF_POPUP, training_menu, "Training")
+
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "Quit")
 
-        return menu, [voice_menu, rate_menu, volume_menu]
+        return menu, [voice_menu, rate_menu, volume_menu, training_menu]
 
     def _show_menu(self) -> None:
         menu, submenus = self._build_menu()

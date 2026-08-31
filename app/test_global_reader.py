@@ -25,6 +25,7 @@ from pathlib import Path
 import global_reader
 import reading
 import settings
+import training
 import tray
 from global_reader import HOTKEYS, GlobalReader
 
@@ -134,11 +135,12 @@ SUMMARY_FIXTURE = (
 
 _REAL_LOG = None
 _REAL_SETTINGS = None
+_REAL_CORPUS = None
 
 
 def setUpModule():
     """Keep the score log out of the user's real %APPDATA% while testing."""
-    global _REAL_LOG, _REAL_SETTINGS
+    global _REAL_LOG, _REAL_SETTINGS, _REAL_CORPUS
     import tempfile
     from pathlib import Path as _Path
     import summarize as _s
@@ -157,11 +159,19 @@ def setUpModule():
     )
     settings.SETTINGS_PATH = scratch_settings
 
+    # The training corpus holds source text. A test run must never append to
+    # the one the user has been building, and must never create one at all
+    # for a user who has deliberately never opted in.
+    _REAL_CORPUS = training.corpus_path
+    scratch_corpus = _Path(tempfile.mkdtemp()) / "training" / "corpus.jsonl"
+    training.corpus_path = lambda: scratch_corpus
+
 
 def tearDownModule():
     import summarize as _s
     _s.default_log_path = _REAL_LOG
     settings.SETTINGS_PATH = _REAL_SETTINGS
+    training.corpus_path = _REAL_CORPUS
 
 
 def pump(app, seconds, until=None):
@@ -176,6 +186,12 @@ def pump(app, seconds, until=None):
 
 class GlobalReaderBehaviour(unittest.TestCase):
     def setUp(self):
+        # One scratch corpus is shared by the whole module and these tests
+        # assert counts, so each starts from nothing -- before the app is
+        # built, because it counts the file once at startup.
+        scratch = training.corpus_path()
+        if scratch.exists():
+            scratch.unlink()
         self.app = GlobalReader()
         self.app.update()
         pump(self.app, 6, lambda: bool(self.app.voice_box.cget("values")))
@@ -1145,6 +1161,117 @@ class GlobalReaderBehaviour(unittest.TestCase):
                          "the replay wrote no lightweight event, or more than one")
         self.assertEqual(replays[0]["mode"], "brief")
         self.assertEqual(replays[0]["rate_now"], int(self.app.prefs["rate"]))
+
+    # ---------------------------------------------- training capture (opt-in)
+
+    def _corpus_rows(self):
+        return [json.loads(line) for line
+                in self.app.corpus_path.read_text("utf-8").splitlines()
+                if line.strip()]
+
+    def test_reading_alone_never_writes_a_training_file(self):
+        """Capture is per document and opt-in, so an ordinary read must leave
+        nothing on disk -- including a file written relative to wherever the
+        process happens to be running, which is how one would reach the repo."""
+        self.assertEqual(Path.cwd().name, "app",
+                         "this only proves what it claims when run from app/")
+        beside_the_source = Path("training") / "corpus.jsonl"
+        self.assertFalse(beside_the_source.exists(), "a corpus was there already")
+
+        self._brief_and_drain(SUMMARY_FIXTURE)
+
+        self.assertFalse(self.app.corpus_path.exists(),
+                         "an ordinary read wrote the training corpus")
+        self.assertFalse(beside_the_source.exists(),
+                         "a read leaked a corpus into the source tree")
+
+    def test_saving_writes_one_well_formed_record(self):
+        expected = reading.plan(SUMMARY_FIXTURE, summary=True, source="hotkey",
+                                summarizer=self._fresh_summarizer("hotkey"))
+        self.assertTrue(expected.summarized, "the fixture stopped being summarized")
+
+        self._brief_and_drain(SUMMARY_FIXTURE)
+        self.app.save_last_for_training()
+
+        rows = self._corpus_rows()
+        self.assertEqual(len(rows), 1, "a save wrote something other than one record")
+        row = rows[0]
+        self.assertEqual(row["event"], "corpus")
+        self.assertEqual(row["schema"], training.SCHEMA)
+        self.assertEqual(row["mode"], "brief")
+        self.assertIsNone(row["rating"], "a fresh record arrived already rated")
+        self.assertTrue(row["id"], "the record has no id for a rating to name")
+        self.assertEqual(row["n_sentences"], len(row["sentences"]))
+        self.assertEqual(row["selected"], list(expected.indices))
+        # The indices are the whole point: they have to pick out the sentences
+        # the brief actually spoke, or the example teaches the wrong lesson.
+        self.assertEqual([row["sentences"][i] for i in row["selected"]],
+                         expected.sentences)
+        self.assertEqual(len(row["rules_sha256"]), 64)
+        self.assertEqual(row["rules_version"],
+                         self.app.summarizer.effective_rules["version"])
+        self.assertEqual(self.app.training_count, 1)
+
+    def test_a_rating_is_appended_rather_than_edited_in(self):
+        """Rewriting a line in place is how a corpus gets truncated by a crash
+        halfway through the write."""
+        self._brief_and_drain(SUMMARY_FIXTURE)
+        self.app.save_last_for_training()
+        self.app.rate_last_save("good")
+
+        rows = self._corpus_rows()
+        self.assertEqual(len(rows), 2, "the rating did not arrive as its own line")
+        self.assertIsNone(rows[0]["rating"], "the saved record was edited in place")
+        self.assertEqual(rows[1]["event"], "rating")
+        self.assertEqual(rows[1]["rating"], "good")
+        self.assertEqual(rows[1]["id"], rows[0]["id"], "the rating names no record")
+        # Rating lines are not examples.
+        self.assertEqual(training.count(self.app.corpus_path), 1)
+
+    def test_purge_removes_the_corpus(self):
+        self._brief_and_drain(SUMMARY_FIXTURE)
+        self.app.save_last_for_training()
+        self.assertTrue(self.app.corpus_path.exists())
+
+        self.app._confirm_purge = lambda records: True
+        self.app.purge_training_corpus()
+
+        self.assertFalse(self.app.corpus_path.exists(), "purge left the file behind")
+        self.assertEqual(self.app.training_count, 0)
+
+    def test_purge_deletes_nothing_without_a_yes(self):
+        self._brief_and_drain(SUMMARY_FIXTURE)
+        self.app.save_last_for_training()
+
+        self.app._confirm_purge = lambda records: False
+        self.app.purge_training_corpus()
+
+        self.assertTrue(self.app.corpus_path.exists(),
+                        "purge deleted the corpus without a confirmation")
+
+    def test_the_save_item_is_disabled_until_a_brief_has_played(self):
+        self.assertTrue(self._menu_state(tray.CMD_TRAIN_SAVE) & tray.MF_GRAYED,
+                        "save was offered with nothing read yet")
+        self._brief_and_drain(SUMMARY_FIXTURE)
+        self.app._push_snapshot()
+        self.assertFalse(self._menu_state(tray.CMD_TRAIN_SAVE) & tray.MF_GRAYED,
+                         "save stayed disabled after a brief")
+
+    def test_a_bypassed_brief_leaves_nothing_to_save(self):
+        """The second disabled case. A pass-through chose nothing, so there are
+        no indices to record and the example would be structurally empty."""
+        short = "The build failed. Nobody knows why yet. We are blocked."
+        uttered = self._brief_and_drain(short)
+        self.assertFalse(uttered[0].startswith(reading.BRIEF_CUE),
+                         "the fixture stopped being a bypass")
+
+        self.assertIsNone(self.app.last_training)
+        self.app._push_snapshot()
+        self.assertTrue(self._menu_state(tray.CMD_TRAIN_SAVE) & tray.MF_GRAYED,
+                        "save was offered for a brief that chose nothing")
+        self.app.save_last_for_training()
+        self.assertFalse(self.app.corpus_path.exists(),
+                         "a bypassed brief was saved anyway")
 
     def test_the_suite_never_writes_the_real_settings_file(self):
         """A test run must not be able to leave the installed reader muted."""
