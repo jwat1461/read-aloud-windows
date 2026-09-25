@@ -1340,6 +1340,9 @@ class LogHygiene(unittest.TestCase):
         "ollama", "url", "code", "list", "table", "duplicate", "empty",
         "too short", "too few sentences", "too few words", "nothing quotable",
         "not shorter",
+        # Adaptive pace rows: the event names, the actions, and the buckets.
+        "pace_read", "pace_feedback", "next", "previous", "next_queued",
+        "none", "low", "high", "short", "medium", "long",
     }
 
     def setUp(self):
@@ -1390,8 +1393,11 @@ class LogHygiene(unittest.TestCase):
                      URL_FIXTURE, TABLE_FIXTURE, SHORT_THREE_SENTENCES):
             scorer.summarize(text)
         scorer.summarize(CORPUS["escalation"])  # and a duplicate
+        self._log_pacing()
 
         rows = self._rows()
+        self.assertTrue(any(r["event"] == "pace_read" for r in rows))
+        self.assertTrue(any(r["event"] == "pace_feedback" for r in rows))
         self.assertGreater(len(rows), 5)
 
         # No sentence of any fixture may appear anywhere in the log, and no
@@ -1419,6 +1425,26 @@ class LogHygiene(unittest.TestCase):
                     token.lower(), corpus_sentences,
                     f"log row leaked a sentence: {token[:30]!r}",
                 )
+
+    def _log_pacing(self):
+        """Every adaptive-pace log line, written the way the apps write them:
+        a read record per read and a feedback record per seek or skip, for
+        both sources and every action, over text with numbers and rare words."""
+        import pacing
+        from chunker import chunks
+
+        for text, source in ((CORPUS["escalation"], "app"),
+                             (CORPUS["meeting"], "hotkey"),
+                             (TABLE_FIXTURE, "app")):
+            pieces = chunks(text)
+            pacer = pacing.for_read(text, pieces, settings.ADAPTIVE_PACE_DEFAULTS)
+            for i in range(len(pieces)):
+                pacer.utterance(i, 3)
+                pacer.join(5)
+            for i in range(len(pieces)):
+                for action in pacing.ACTIONS:
+                    pacing.log(pacing.feedback_record(pacer, i, action, source), self.log)
+            pacing.log(pacing.read_record(pacer, source), self.log)
 
     def test_every_row_names_a_legal_source(self):
         """A row emitted without an explicit source is a bug."""

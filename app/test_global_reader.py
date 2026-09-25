@@ -11,9 +11,13 @@ manager attaches are the whole point and Tk cannot write them.
     python -m unittest test_global_reader -v
 """
 
+import base64
+import copy
 import ctypes
 import gc
+import html
 import json
+import re
 import subprocess
 import sys
 import time
@@ -208,6 +212,7 @@ class GlobalReaderBehaviour(unittest.TestCase):
         self.app.prefs["auto_read_clipboard"] = False
         self.app.prefs["summary_mode"] = False
         self.app.prefs["auto_read_max_chars"] = settings.DEFAULTS["auto_read_max_chars"]
+        self.app.prefs["adaptive_pace"] = copy.deepcopy(settings.ADAPTIVE_PACE_DEFAULTS)
         self.app._on_close()
         self.assertFalse(self.app.engine.alive)
         # Tk only tears its interpreter down when the object is finally freed,
@@ -1635,6 +1640,148 @@ class GlobalReaderBehaviour(unittest.TestCase):
         self.assertIn("oldest dropped", self.app.tray.tooltip_text())
         self.app.stop()
 
+
+    # ---------------------------------------------------------- adaptive pace
+
+    PACE_TEXT = (
+        "The committee met on Tuesday and agreed on the plan. The p-value was "
+        "0.05, so the ANOVA result held; heteroscedasticity was not an issue.\n\n"
+        "Everyone went home early after that."
+    )
+
+    def _record_protocol(self):
+        """Every SPEAK, SSML and RATE line the speech server is sent, verbatim.
+        Below engine.speak on purpose: the claim is about bytes on the pipe."""
+        lines = []
+        original = self.app.engine._send
+
+        def recording(*fields):
+            if fields and fields[0] in ("SPEAK", "SSML", "RATE"):
+                lines.append("|".join(fields))
+            original(*fields)
+
+        self.app.engine._send = recording
+        return lines
+
+    @staticmethod
+    def _heard(line):
+        """What a protocol line says out loud: the text, or the SSML stripped."""
+        kind, _bar, payload = line.partition("|")
+        text = base64.b64decode(payload).decode("utf-8")
+        return html.unescape(re.sub(r"<[^>]+>", "", text)) if kind == "SSML" else text
+
+    def _adaptive(self, on):
+        section = copy.deepcopy(settings.ADAPTIVE_PACE_DEFAULTS)
+        section["enabled"] = on
+        self.app.prefs["adaptive_pace"] = section
+
+    def test_adaptive_off_hands_the_engine_byte_identical_input(self):
+        """Toggle off is today, byte for byte: one SPEAK per piece, carrying
+        exactly the piece, and no SSML and no rate change on the way."""
+        self._adaptive(False)
+        expected = ["SPEAK|" + base64.b64encode(p.encode("utf-8")).decode("ascii")
+                    for p in reading.plan(self.PACE_TEXT, summary=False).sentences]
+        lines = self._record_protocol()
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        pump(self.app, 45, lambda: self.app.state_name == "idle")
+        self.assertEqual(self.app.state_name, "idle")
+        self.assertEqual(lines, expected)
+        self.assertIsNone(self.app.pacer)
+
+    def test_adaptive_on_paces_every_chunk_but_the_first(self):
+        self._adaptive(True)
+        pieces = reading.plan(self.PACE_TEXT, summary=False).sentences
+        lines = self._record_protocol()
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        self.assertEqual(self.app.state_name, "idle")
+        self.assertEqual([line.split("|")[0] for line in lines],
+                         ["SPEAK"] + ["SSML"] * (len(pieces) - 1))
+        self.assertEqual([self._heard(line) for line in lines], pieces)
+        # The last piece sits after a blank line: a paragraph pause first.
+        last = base64.b64decode(lines[-1].split("|")[1]).decode("utf-8")
+        self.assertTrue(last.startswith("<break"), last)
+
+    def test_a_brief_with_adaptive_on_picks_the_same_sentences(self):
+        """Addendum 7: pace applies to what a brief says; what a brief picks
+        is the scorer's business and does not move."""
+        plan = reading.plan(SUMMARY_FIXTURE, summary=True, source="hotkey",
+                            summarizer=self._fresh_summarizer("hotkey"))
+        self.assertTrue(plan.summarized)
+
+        self._adaptive(True)
+        lines = self._record_protocol()
+        uttered = self._brief_and_drain(SUMMARY_FIXTURE)
+        self.assertEqual(self.app.last_spoken["pieces"], plan.sentences)
+        self.assertEqual(self.app.last_training["selected"], list(plan.indices))
+        speech = [line for line in lines if not line.startswith("RATE")]
+        self.assertEqual(speech[0].split("|")[0], "SPEAK")
+        self.assertTrue(all(line.startswith("SSML|") for line in speech[1:]))
+        expected = list(plan.sentences)
+        expected[0] = f"{reading.BRIEF_CUE} {expected[0]}"
+        expected[-1] = f"{expected[-1]} " + reading.BRIEF_END.format(
+            kept=plan.n_output, total=plan.n_input)
+        self.assertEqual([self._heard(line) for line in speech], expected)
+        # Only the first goes through engine.speak(); the rest are SSML.
+        self.assertEqual(uttered, expected[:1])
+
+    def test_a_replay_of_a_paced_read_says_the_same_words(self):
+        self._adaptive(True)
+        lines = self._record_protocol()
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        first = [self._heard(line) for line in lines if not line.startswith("RATE")]
+        mark = len(lines)
+        self.app.replay_last()
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        again = [self._heard(line) for line in lines[mark:] if not line.startswith("RATE")]
+        self.assertEqual(again, first)
+
+    def test_adaptive_pace_toggles_from_the_tray_and_persists(self):
+        balloons = []
+        self.app.tray.notify = (
+            lambda title, message, warning=False: balloons.append(message)
+        )
+        self._adaptive(False)
+        rate = self.app.prefs["rate"]
+        self.assertNotEqual(self._menu_state(tray.CMD_ADAPTIVE), MENU_ITEM_MISSING)
+
+        self.app._handle_menu(tray.CMD_ADAPTIVE)
+        self.assertTrue(self.app.prefs["adaptive_pace"]["enabled"])
+        self.assertTrue(settings.load()["adaptive_pace"]["enabled"])
+        self.assertTrue(self.app.tray.snapshot()["adaptive_pace"])
+        self.assertTrue(self._menu_state(tray.CMD_ADAPTIVE) & tray.MF_CHECKED)
+
+        self.app._handle_menu(tray.CMD_ADAPTIVE)
+        self.assertFalse(settings.load()["adaptive_pace"]["enabled"])
+        self.assertFalse(self._menu_state(tray.CMD_ADAPTIVE) & tray.MF_CHECKED)
+        self.assertEqual(balloons, ["Adaptive pace on", "Adaptive pace off"])
+        # The speed setting is the anchor and is never what the toggle moves.
+        self.assertEqual(self.app.prefs["rate"], rate)
+        self.assertEqual(settings.load()["adaptive_pace"]["weights"],
+                         settings.ADAPTIVE_PACE_DEFAULTS["weights"])
+
+    def test_skip_to_next_logs_the_chunk_without_its_text(self):
+        self._adaptive(True)
+        log = self.app.summarizer.log_path
+        before = len(log.read_text("utf-8").splitlines()) if log.exists() else 0
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        self.app.pacer.join(5)
+        self.app.skip_to_next()
+        pump(self.app, 5, lambda: self.app.state_name == "idle")
+        rows = [json.loads(line) for line in log.read_text("utf-8").splitlines()[before:]]
+        events = {row["event"]: row for row in rows}
+        feedback = events["pace_feedback"]
+        self.assertEqual(feedback["action"], "next_queued")
+        self.assertEqual(feedback["source"], "hotkey")
+        self.assertIn(feedback["rarity_bucket"], ("none", "low", "high"))
+        self.assertIn(feedback["length_bucket"], ("short", "medium", "long"))
+        self.assertIsInstance(feedback["has_numbers"], bool)
+        self.assertIsInstance(feedback["multiplier"], float)
+        self.assertIn("pace_read", events)
+        raw = log.read_text("utf-8")
+        for word in ("committee", "heteroscedasticity", "Tuesday", "ANOVA"):
+            self.assertNotIn(word, raw)
 
 if __name__ == "__main__":
     unittest.main()

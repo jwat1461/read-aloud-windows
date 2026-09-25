@@ -87,6 +87,7 @@ CMD_TRAIN_SAVE = 13
 CMD_TRAIN_GOOD = 14
 CMD_TRAIN_BAD = 15
 CMD_TRAIN_PURGE = 16
+CMD_ADAPTIVE = 17
 CMD_VOICE_BASE = 1000
 CMD_RATE_BASE = 2000
 CMD_VOLUME_BASE = 3000
@@ -249,6 +250,7 @@ class TrayBackend(threading.Thread):
             "status": "",
             "auto_read": False,
             "summary_mode": False,
+            "adaptive_pace": False,
             "queued": 0,
             "queue_dropped": False,
             "can_replay": False,
@@ -322,6 +324,12 @@ class TrayBackend(threading.Thread):
             MF_STRING | (MF_CHECKED if snap.get("summary_mode") else 0),
             CMD_SUMMARY,
             "Summary mode\tCtrl+Alt+S",
+        )
+        user32.AppendMenuW(
+            menu,
+            MF_STRING | (MF_CHECKED if snap.get("adaptive_pace") else 0),
+            CMD_ADAPTIVE,
+            "Adaptive pace",
         )
         user32.AppendMenuW(
             menu, MF_STRING, CMD_BRIEF, "Brief me\tCtrl+Alt+B"

@@ -40,6 +40,7 @@ from pathlib import Path
 from tkinter import ttk
 
 import chunker
+import pacing
 import reading
 import settings
 import summarize
@@ -298,6 +299,10 @@ class GlobalReader(tk.Tk):
         self.index = 0
         self.scope = ""
         self.cue_pending = False
+        # Adaptive pace for the last read. Kept after it finishes so a replay
+        # of the same pieces is paced the same way; logged once, at the end.
+        self.pacer: pacing.Pacer | None = None
+        self._pacer_logged = False
         self.awaiting_speak_ack = False
         self._announcing = False
         self._closing = False
@@ -538,6 +543,7 @@ class GlobalReader(tk.Tk):
             status=self.status_var.get(),
             auto_read=bool(self.prefs["auto_read_clipboard"]),
             summary_mode=bool(self.prefs["summary_mode"]),
+            adaptive_pace=self._adaptive_on(),
             queued=len(self.auto_queue),
             queue_dropped=self.queue_dropped,
             can_replay=self.last_spoken is not None,
@@ -813,6 +819,26 @@ class GlobalReader(tk.Tk):
             else "Summary mode is off"
         )
 
+    def _adaptive_on(self) -> bool:
+        return bool(self.prefs["adaptive_pace"]["enabled"])
+
+    def toggle_adaptive_pace(self) -> None:
+        """The tray item, and deliberately the only switch: no hotkey. Off
+        takes effect from the next sentence; on, from the next read."""
+        section = dict(self.prefs["adaptive_pace"])
+        section["enabled"] = not section["enabled"]
+        self.prefs["adaptive_pace"] = section
+        settings.save(self.prefs)
+        message = "Adaptive pace on" if section["enabled"] else "Adaptive pace off"
+        self.tray.notify("Read Aloud Anywhere", message)
+        self._set_status(message)
+
+    def _log_pacer(self) -> None:
+        if self.pacer is not None and not self._pacer_logged:
+            self._pacer_logged = True
+            self.pacer.join(timeout=1.0)
+            pacing.log(pacing.read_record(self.pacer, "hotkey"), self.summarizer.log_path)
+
     def brief_selection(self) -> None:
         """Ctrl+Alt+B — summarize the selection once and say it.
 
@@ -856,6 +882,11 @@ class GlobalReader(tk.Tk):
         """Ctrl+Alt+N — drop what is playing and start the next queued item."""
         if self.state_name == "idle" and not self.auto_queue:
             return
+        if self.pacer is not None and self.state_name != "idle":
+            pacing.log(
+                pacing.feedback_record(self.pacer, self.index, "next_queued", "hotkey"),
+                self.summarizer.log_path,
+            )
         self.engine.stop()
         self._finish()
 
@@ -909,6 +940,11 @@ class GlobalReader(tk.Tk):
             else None
         )
         self._brief = brief and plan.summarized
+        self._log_pacer()
+        self.pacer = None
+        if self._adaptive_on():
+            self.pacer = pacing.for_read(plan.text, plan.pieces, self.prefs["adaptive_pace"])
+            self._pacer_logged = False
         self.index = 0
         self.state_name = "speaking"
         if brief and plan.summarized:
@@ -1076,6 +1112,7 @@ class GlobalReader(tk.Tk):
             return
         self.awaiting_speak_ack = True
         spoken = self.pieces[self.index]
+        cue = trailer = ""
         if self.cue_pending:
             # Prefixed to the utterance, not inserted into `pieces`: a second
             # engine.speak() would cancel the first, and a fake sentence would
@@ -1086,9 +1123,20 @@ class GlobalReader(tk.Tk):
         if self.brief_trailer and self.index == len(self.pieces) - 1:
             # Appended for the same reason the cue is prefixed, and consumed so
             # that resuming the last sentence cannot say it twice.
+            trailer = self.brief_trailer
             spoken = f"{spoken} {self.brief_trailer}"
             self.brief_trailer = None
-        self.engine.speak(spoken)
+        rendered = None
+        # matches(): a replay hands back the same pieces and is paced like the
+        # original; anything else read through here is not this pacer's.
+        if (self.pacer is not None and self._adaptive_on()
+                and self.pacer.matches(self.pieces)):
+            kind, rendered = self.pacer.utterance(
+                self.index, int(self.prefs["rate"]), prefix=cue, suffix=trailer)
+        if rendered is not None:
+            self.engine.speak_ssml(rendered.body)
+        else:
+            self.engine.speak(spoken)
         status = f"Reading {self.scope} — sentence {self.index + 1} of {len(self.pieces)}"
         if self.auto_queue:
             status += f" · {len(self.auto_queue)} queued"
@@ -1132,6 +1180,7 @@ class GlobalReader(tk.Tk):
             self._capture_selection()
 
     def _finish(self, advance: bool = True) -> None:
+        self._log_pacer()
         self.state_name = "idle"
         self.pieces = []
         self.index = 0
@@ -1218,6 +1267,8 @@ class GlobalReader(tk.Tk):
             self.skip_to_next()
         elif command == tray.CMD_SUMMARY:
             self.toggle_summary_mode()
+        elif command == tray.CMD_ADAPTIVE:
+            self.toggle_adaptive_pace()
         elif command == tray.CMD_BRIEF:
             self.brief_clipboard()
         elif command == tray.CMD_FULL:

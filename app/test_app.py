@@ -5,10 +5,16 @@ A window flashes on screen while these run. Speech happens at low volume.
     python -m unittest test_app -v
 """
 
+import base64
+import copy
+import html
+import json
+import re
 import time
 import unittest
 
 import reading
+import settings
 import tts_app
 from tts_app import ReadAloudApp
 
@@ -486,6 +492,118 @@ class AppBehaviour(unittest.TestCase):
             )
             self.assertEqual(widget_text.strip(), piece)
 
+
+PACE_SAMPLE = (
+    "The committee met on Tuesday and agreed on the plan. The p-value was "
+    "0.05, so the ANOVA result held; heteroscedasticity was not an issue.\n\n"
+    "Everyone went home early after that."
+)
+
+
+class AdaptivePace(unittest.TestCase):
+    """The desktop side of adaptive pace. Off is today, byte for byte; on,
+    the highlight still sits on the sentence being heard."""
+
+    def setUp(self):
+        self.app = ReadAloudApp()
+        self.app.update()
+        pump(self.app, 10, lambda: bool(self.app.voice_box.cget("values")))
+        self.app.volume_var.set(12)
+        self.app._on_volume_change()
+        self.app.rate_var.set(6)
+        self.app._on_rate_change()
+        self.app.settings["summary_mode"] = False
+        self.app.update()
+
+    def tearDown(self):
+        self.app.settings["adaptive_pace"] = copy.deepcopy(settings.ADAPTIVE_PACE_DEFAULTS)
+        self.app._on_close()
+
+    def _adaptive(self, on):
+        section = copy.deepcopy(settings.ADAPTIVE_PACE_DEFAULTS)
+        section["enabled"] = on
+        self.app.settings["adaptive_pace"] = section
+
+    def _record_protocol(self):
+        """(line, highlighted text at the moment it was sent) for every SPEAK,
+        SSML and RATE line -- the bytes on the pipe, and what the eye sees."""
+        sent = []
+        original = self.app.engine._send
+
+        def recording(*fields):
+            if fields and fields[0] in ("SPEAK", "SSML", "RATE"):
+                ranges = self.app.text.tag_ranges("speaking")
+                lit = self.app.text.get(str(ranges[0]), str(ranges[1])) if ranges else ""
+                sent.append(("|".join(fields), lit))
+            original(*fields)
+
+        self.app.engine._send = recording
+        return sent
+
+    @staticmethod
+    def _heard(line):
+        kind, _bar, payload = line.partition("|")
+        text = base64.b64decode(payload).decode("utf-8")
+        return html.unescape(re.sub(r"<[^>]+>", "", text)) if kind == "SSML" else text
+
+    def test_adaptive_off_hands_the_engine_byte_identical_input(self):
+        self._adaptive(False)
+        self.app._set_text(PACE_SAMPLE)
+        expected = ["SPEAK|" + base64.b64encode(p.encode("utf-8")).decode("ascii")
+                    for _s, _e, p in reading.plan(PACE_SAMPLE, summary=False).pieces]
+        sent = self._record_protocol()
+        self.app.read()
+        self.assertTrue(pump(self.app, 45, lambda: self.app.state_name == "idle"))
+        self.assertEqual([line for line, _lit in sent], expected)
+        self.assertIsNone(self.app.pacer)
+
+    def test_adaptive_on_keeps_the_highlight_on_the_sentence_being_heard(self):
+        self._adaptive(True)
+        self.app._set_text(PACE_SAMPLE)
+        pieces = [p for _s, _e, p in reading.plan(PACE_SAMPLE, summary=False).pieces]
+        sent = self._record_protocol()
+        self.app.read()
+        self.assertTrue(pump(self.app, 60, lambda: self.app.state_name == "idle"))
+        self.assertEqual([line.split("|")[0] for line, _lit in sent],
+                         ["SPEAK"] + ["SSML"] * (len(pieces) - 1))
+        for (line, lit), piece in zip(sent, pieces):
+            self.assertEqual(self._heard(line), piece)
+            self.assertEqual(lit, piece, "the highlight was not on what was heard")
+
+    def test_the_checkbox_sits_by_the_speed_control_and_persists(self):
+        info = self.app.adaptive_check.grid_info()
+        self.assertEqual(int(info["column"]), int(self.app.speed_label.grid_info()["column"]))
+        rate = self.app.settings["rate"]
+
+        self.app.adaptive_var.set(True)
+        self.app._on_adaptive_toggle()
+        self.assertTrue(settings.load()["adaptive_pace"]["enabled"])
+        self.app.adaptive_var.set(False)
+        self.app._on_adaptive_toggle()
+        self.assertFalse(settings.load()["adaptive_pace"]["enabled"])
+        self.assertEqual(self.app.settings["rate"], rate)
+        self.assertEqual(settings.load()["adaptive_pace"]["pauses_ms"],
+                         settings.ADAPTIVE_PACE_DEFAULTS["pauses_ms"])
+
+    def test_skips_are_logged_with_buckets_and_no_text(self):
+        import summarize
+        self._adaptive(True)
+        log = summarize.default_log_path()
+        before = len(log.read_text("utf-8").splitlines()) if log.exists() else 0
+        self.app._set_text(PACE_SAMPLE)
+        self.app.read()
+        self.app.pacer.join(5)
+        self.app.skip(1)
+        self.app.skip(-1)
+        self.app.stop()
+        rows = [json.loads(line) for line in log.read_text("utf-8").splitlines()[before:]]
+        feedback = [r for r in rows if r["event"] == "pace_feedback"]
+        self.assertEqual([r["action"] for r in feedback], ["next", "previous"])
+        self.assertTrue(all(r["source"] == "app" for r in feedback))
+        self.assertEqual(sum(r["event"] == "pace_read" for r in rows), 1)
+        raw = "\n".join(log.read_text("utf-8").splitlines()[before:])
+        for word in ("committee", "heteroscedasticity", "Tuesday", "ANOVA"):
+            self.assertNotIn(word, raw)
 
 if __name__ == "__main__":
     unittest.main()

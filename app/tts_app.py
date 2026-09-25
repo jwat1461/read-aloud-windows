@@ -15,8 +15,10 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+import pacing
 import reading
 import settings
+import summarize
 from speech_engine import SpeechEngine, SpeechError
 
 # ---------------------------------------------------------------- appearance
@@ -91,6 +93,8 @@ class ReadAloudApp(tk.Tk):
         self._source = ""
         self.source_open = False
         self.cue_pending = False
+        # Adaptive pace for the current read, when the setting is on.
+        self.pacer: pacing.Pacer | None = None
 
         self._build_ui()
         self._bind_keys()
@@ -117,6 +121,29 @@ class ReadAloudApp(tk.Tk):
 
     def _save_settings(self) -> None:
         settings.save(self.settings)
+
+    def _on_adaptive_toggle(self) -> None:
+        """Off takes effect from the next sentence. On waits for the next
+        read, because the pacer is built when a read starts."""
+        section = dict(self.settings["adaptive_pace"])
+        section["enabled"] = bool(self.adaptive_var.get())
+        self.settings["adaptive_pace"] = section
+        self._save_settings()
+        self.status_var.set(
+            "Adaptive pace on — from the next read"
+            if section["enabled"]
+            else "Adaptive pace off"
+        )
+
+    def _adaptive_on(self) -> bool:
+        return bool(self.settings["adaptive_pace"]["enabled"])
+
+    def _close_pacer(self) -> None:
+        """Log the read's pacing once, then let it go."""
+        if self.pacer is not None:
+            self.pacer.join(timeout=1.0)
+            pacing.log(pacing.read_record(self.pacer, "app"), summarize.default_log_path())
+        self.pacer = None
 
     def _on_summary_toggle(self) -> None:
         """Shares summary_mode with the tray reader through settings.json, the
@@ -419,6 +446,18 @@ class ReadAloudApp(tk.Tk):
             style="Panel.TCheckbutton",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
 
+        # Under the speed slider, because it is a speed setting: it moves the
+        # rate around the slider's value, never away from it.
+        self.adaptive_var = tk.BooleanVar(value=bool(self.settings["adaptive_pace"]["enabled"]))
+        self.adaptive_check = ttk.Checkbutton(
+            ctrl,
+            text="Adaptive pace",
+            variable=self.adaptive_var,
+            command=self._on_adaptive_toggle,
+            style="Panel.TCheckbutton",
+        )
+        self.adaptive_check.grid(row=1, column=2, columnspan=2, sticky="w", pady=(10, 0))
+
         self._update_rate_label()
         self._update_volume_label()
 
@@ -657,6 +696,13 @@ class ReadAloudApp(tk.Tk):
             self.status_var.set("Nothing to read")
             return
 
+        self._close_pacer()
+        if self._adaptive_on():
+            # Spans index the whole document for a plain read, the summary
+            # itself for a summarized one.
+            source = plan.text if plan.summarized else content
+            self.pacer = pacing.for_read(source, self.pieces, self.settings["adaptive_pace"])
+
         self.cue_pending = plan.summarized
         # A bypass reports summarized=False, so short text changes nothing here.
         if plan.summarized:
@@ -676,10 +722,19 @@ class ReadAloudApp(tk.Tk):
         start, end, piece = self.pieces[self.index]
         self._highlight(start, end)
         self.awaiting_speak_ack = True
+        cue = ""
         if self.cue_pending:
+            cue = reading.CUE
             piece = f"{reading.CUE} {piece}"
             self.cue_pending = False
-        self.engine.speak(piece)
+        if self.pacer is not None and self._adaptive_on():
+            kind, rendered = self.pacer.utterance(self.index, self.settings["rate"], prefix=cue)
+            if kind == "ssml":
+                self.engine.speak_ssml(rendered.body)
+            else:
+                self.engine.speak(piece)
+        else:
+            self.engine.speak(piece)
         if self.state_name == "paused":
             self.state_name = "speaking"
             self._sync_buttons()
@@ -707,6 +762,7 @@ class ReadAloudApp(tk.Tk):
         self.index = 0
         self.cue_pending = False
         self.awaiting_speak_ack = False
+        self._close_pacer()
         if self._restart_job is not None:
             self.after_cancel(self._restart_job)
             self._restart_job = None
@@ -717,10 +773,17 @@ class ReadAloudApp(tk.Tk):
     def skip(self, delta: int) -> None:
         if self.state_name == "idle" or not self.pieces:
             return
+        if self.pacer is not None:
+            pacing.log(
+                pacing.feedback_record(self.pacer, self.index,
+                                       "next" if delta > 0 else "previous", "app"),
+                summarize.default_log_path(),
+            )
         self.index = max(0, min(len(self.pieces) - 1, self.index + delta))
         self._speak_current()
 
     def _finish(self) -> None:
+        self._close_pacer()
         self.state_name = "idle"
         self.pieces = []
         self.index = 0
