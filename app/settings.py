@@ -7,6 +7,7 @@ one is picked up by the other the next time it loads.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -31,6 +32,44 @@ BRIEF_DEFAULTS: dict = {
     "min_chars": 400,
 }
 
+# Adaptive pace: an experiment, off by default. The multiplier bounds are
+# around the speed setting, which stays the anchor. 0.80 is the real floor at
+# the usual base rate: SAPI's next step down is 0.69x. Pauses are what is
+# heard, in milliseconds; SAPI cannot tell apart anything under 75.
+ADAPTIVE_PACE_DEFAULTS: dict = {
+    "enabled": False,
+    "min_multiplier": 0.80,
+    "max_multiplier": 1.25,
+    "rare_zipf": 3.2,
+    "long_sentence_words": 20,
+    "clause_ms_per_word": 5.0,
+    # Log-space. bias is the lift plain prose gets; each other weight is the
+    # most that one signal can slow the rate once it saturates.
+    "weights": {
+        "bias": 0.12,
+        "rarity": 0.30,
+        "tokens": 0.22,
+        "length": 0.15,
+        "clauses": 0.09,
+    },
+    # Where each signal saturates: rare-word zipf shortfall per word, special
+    # tokens per word, words past long_sentence_words as a fraction of it, and
+    # a count of commas, semicolons and colons.
+    "saturation": {
+        "rarity": 0.25,
+        "tokens": 0.30,
+        "length": 1.0,
+        "clauses": 4.0,
+    },
+    "pauses_ms": {
+        "token": 120,
+        "clause": 120,
+        "paragraph": 450,
+        "heading": 650,
+    },
+}
+MIN_PAUSE_MS = 75
+
 DEFAULTS: dict = {
     "voice": "",
     "rate": 0,
@@ -43,6 +82,7 @@ DEFAULTS: dict = {
     "summary_host": LOCAL_HOST,
     "log_sentence_text": False,
     "brief": BRIEF_DEFAULTS,
+    "adaptive_pace": ADAPTIVE_PACE_DEFAULTS,
 }
 
 SETTINGS_PATH = (
@@ -98,10 +138,77 @@ def _brief(stored: object) -> dict:
     return values
 
 
+def _number(section: str, key: str, raw: object, default, check, why: str):
+    """One adaptive_pace value, coerced, or the default with a warning."""
+    try:
+        if isinstance(raw, bool):
+            raise ValueError("not a number")
+        number = int(raw) if isinstance(default, int) else float(raw)
+        if not math.isfinite(number):
+            raise ValueError("not finite")
+        if not check(number):
+            raise ValueError(why)
+    except (TypeError, ValueError) as problem:
+        _reject(f"{section}{key} {raw!r} rejected ({problem}); using {default!r}")
+        return default
+    return number
+
+
+def _adaptive_pace(stored: object) -> dict:
+    """The adaptive pace section, a key at a time, like the brief budget.
+
+    A missing section is the defaults. A pause under 75 ms is rejected rather
+    than clamped: SAPI would not honour it, and a silently different number
+    would make tuning a guessing game.
+    """
+    d = ADAPTIVE_PACE_DEFAULTS
+    values = {**d, "weights": dict(d["weights"]), "saturation": dict(d["saturation"]),
+              "pauses_ms": dict(d["pauses_ms"])}
+    if stored is None:
+        return values
+    if not isinstance(stored, dict):
+        _reject(f"adaptive_pace section is {type(stored).__name__}, not an "
+                f"object; using defaults")
+        return values
+
+    if "enabled" in stored:
+        values["enabled"] = bool(stored["enabled"])
+    top = {
+        "min_multiplier": (lambda x: 0.0 < x <= 1.0, "must be above 0 and at most 1"),
+        "max_multiplier": (lambda x: 1.0 <= x <= 4.0, "must be from 1 to 4"),
+        "rare_zipf": (lambda x: 0.0 <= x <= 8.0, "must be from 0 to 8"),
+        "long_sentence_words": (lambda x: x >= 1, "must be at least 1"),
+        "clause_ms_per_word": (lambda x: 0.0 <= x <= 100.0, "must be from 0 to 100"),
+    }
+    for key, (check, why) in top.items():
+        if key in stored:
+            values[key] = _number("adaptive_pace.", key, stored[key], d[key], check, why)
+
+    for section, check, why in (
+        ("weights", lambda x: -10.0 <= x <= 10.0, "must be from -10 to 10"),
+        ("saturation", lambda x: 0.0 < x <= 1000.0, "must be above 0"),
+        ("pauses_ms", lambda x: MIN_PAUSE_MS <= x <= 5000,
+         f"must be from {MIN_PAUSE_MS} to 5000 ms; SAPI cannot render a shorter pause"),
+    ):
+        given = stored.get(section)
+        if given is None:
+            continue
+        if not isinstance(given, dict):
+            _reject(f"adaptive_pace.{section} is {type(given).__name__}, not an "
+                    f"object; using defaults")
+            continue
+        for key in d[section]:
+            if key in given:
+                values[section][key] = _number(f"adaptive_pace.{section}.", key,
+                                               given[key], d[section][key], check, why)
+    return values
+
+
 def load() -> dict:
     warnings.clear()
     values = dict(DEFAULTS)
     values["brief"] = dict(BRIEF_DEFAULTS)
+    values["adaptive_pace"] = _adaptive_pace(None)
     try:
         stored = json.loads(SETTINGS_PATH.read_text("utf-8"))
     except (OSError, ValueError):
@@ -109,6 +216,9 @@ def load() -> dict:
     if isinstance(stored, dict):
         values.update({k: stored[k] for k in DEFAULTS if k in stored})
     values["brief"] = _brief(stored.get("brief") if isinstance(stored, dict) else None)
+    values["adaptive_pace"] = _adaptive_pace(
+        stored.get("adaptive_pace") if isinstance(stored, dict) else None
+    )
     # Hand-edited files are a fact of life; coerce rather than trust.
     values["auto_read_clipboard"] = bool(values["auto_read_clipboard"])
     values["summary_mode"] = bool(values["summary_mode"])
