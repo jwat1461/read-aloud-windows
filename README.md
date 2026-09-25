@@ -249,6 +249,41 @@ clock, and no graph ranking — TextRank and its relatives order by node inserti
 and sum floats non-associatively, so near-tied sentences can swap places between
 runs, which would make the whole thing untestable.
 
+### Adaptive pace (experimental, off)
+
+Reads the way a good reader would: a little slower through a sentence with a
+rare word in it the first time that word appears, with a short pause after
+numbers, acronyms, symbols and code, stretched clause pauses in long
+sentences, and a longer breath at a paragraph or a heading. Plain prose goes a
+little faster. Turn it on with **Adaptive pace** in the tray menu or the
+checkbox under the speed slider in the desktop app. There is no hotkey.
+
+Your speed setting stays the anchor: each sentence moves between 0.80× and
+1.25× of it. SAPI only has whole speed steps, so at the default range that is
+five speeds (about 0.80, 0.89, 1.0, 1.11 and 1.23×). The first sentence of a
+read always goes out at your normal speed, so nothing waits on the scorer.
+Summaries and briefs are paced too, but what they pick does not change.
+
+Every weight lives in the `adaptive_pace` section of `settings.json`. A missing
+section means the defaults, and a bad value is rejected on its own with a
+warning. Pauses are in milliseconds as heard, and anything under 75 is
+rejected, because SAPI cannot render it. See how a text would be paced without
+speaking it:
+
+```powershell
+python tools\pace_report.py page.txt --show 5
+```
+
+Pacing writes two kinds of rows to `summary_log.jsonl`, neither with any text:
+one per read (`pace_read`: multiplier spread, clamp hits, speed steps, scoring
+time) and one per seek or skip (`pace_feedback`: rarity, numbers and length
+buckets, and the multiplier of the sentence you skipped from).
+
+Word rarity comes from `app\word_freq_en.txt`, the top 50,000 English words
+from [wordfreq](https://github.com/rspeer/wordfreq). That file is CC BY-SA 4.0
+(see its header). `tools\make_word_freq.py` regenerates it; the app never
+imports wordfreq.
+
 ### Summary mode with a local model (optional, off)
 
 If you run [Ollama](https://ollama.com) locally, summary mode can hand the text
@@ -487,7 +522,7 @@ powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Quiet     # no sound, no
 powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Browser   # extension DOM suite
 ```
 
-315 tests across eight suites:
+374 tests across nine suites:
 
 | Suite | Tests | What it covers |
 |---|---|---|
@@ -495,12 +530,13 @@ powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Browser   # extension DO
 | `summary` | 118 | The extractive summarizer: bypasses, negation windows, determinism, the rules file and its migration, the score log, the corpus snapshot |
 | `model` | 29 | The optional Ollama tier against a real local stub server: request shape, warm-up, every failure mode |
 | `parity` | 5 | The Python and JavaScript chunkers produce identical sentences |
-| `engine` | 11 | Live round trip against the PowerShell SAPI server, including WAV output |
-| `app` | 25 | Drives the real Tk window: playback, highlighting, seeking, settings, the summary pane |
-| `global` | 98 | Real system hotkeys and tray icon, menu commands, clipboard capture and contention, auto-read and its queue, single-instance guard, window-class lifetime, summary mode, the brief and its duplicate guard, replay, training capture |
+| `pacing` | 45 | Adaptive pace: the scorer and its signals, term normalization, SAPI steps, break correction, the SSML offset map, the settings section |
+| `engine` | 15 | Live round trip against the PowerShell SAPI server, including WAV output; paced SSML, heard break lengths and SpeakProgress mapped back to source words |
+| `app` | 29 | Drives the real Tk window: playback, highlighting, seeking, settings, the summary pane, adaptive pace on and off |
+| `global` | 104 | Real system hotkeys and tray icon, menu commands, clipboard capture and contention, auto-read and its queue, single-instance guard, window-class lifetime, summary mode, the brief and its duplicate guard, replay, training capture, adaptive pace |
 | `dom` | 18 | Extension text extraction, DOM range mapping and highlighting, in Chrome |
 
-`summary` and `model` are silent and need nothing running: the Ollama tests
+`summary`, `pacing` and `model` are silent and need nothing running: the Ollama tests
 start their own HTTP server on 127.0.0.1 and point the client at it, so the
 connection, both timeouts and the JSON handling are genuinely exercised rather
 than mocked. The corpus snapshot in `app/test_summary_snapshot.json` records
