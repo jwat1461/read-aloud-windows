@@ -109,6 +109,11 @@ class SpeechEngine:
     def speak(self, text: str) -> None:
         self._send("SPEAK", _b64(text))
 
+    def speak_ssml(self, body: str) -> None:
+        """One paced utterance: SSML content for inside <speak>, which the
+        server adds with the current voice's language."""
+        self._send("SSML", _b64(body))
+
     def pause(self) -> None:
         self._send("PAUSE")
 
