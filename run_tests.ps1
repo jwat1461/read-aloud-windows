@@ -3,9 +3,16 @@
     Run the whole Read Aloud test suite.
 
 .DESCRIPTION
-    Seven suites:
+    Fourteen suites:
       chunker  - sentence splitting (fast, silent)
       summary  - the extractive summarizer and its rules file (fast, silent)
+      pacing   - adaptive pace: the scorer, its SSML, its settings (fast, silent)
+      neural   - AI voice routing and playback, with stand-ins (silent)
+      voice    - voice commands, with stand-ins (silent)
+      mcp      - the Claude Desktop connection (silent)
+      memory   - what Watson remembers between sessions (silent)
+      scrub    - private details hidden from Claude, and put back (silent)
+      escalate - stuck local jobs asking Claude, and the watcher's log (silent)
       model    - the optional Ollama tier, against a local stub server (silent)
       engine   - live round trip against the PowerShell SAPI server (makes sound)
       app      - drives the real Tk window (a window flashes; makes sound)
@@ -14,7 +21,7 @@
 
     Speech during the tests plays at low volume.
 
-    An eighth suite covers the extension's DOM mapping and needs a real browser.
+    A ninth suite covers the extension's DOM mapping and needs a real browser.
     Run it with -Browser, which serves the extension folder and opens the
     harness in your default browser; results render on the page.
 
@@ -63,6 +70,13 @@ $appDir = Join-Path $root 'app'
 $suites = @(
     @{ Name = 'chunker'; Dir = $appDir; Args = @('-m', 'unittest', 'test_chunker', '-v'); Silent = $true }
     @{ Name = 'summary'; Dir = $appDir; Args = @('-m', 'unittest', 'test_summary', '-v'); Silent = $true }
+    @{ Name = 'pacing'; Dir = $appDir; Args = @('-m', 'unittest', 'test_pacing', '-v'); Silent = $true }
+    @{ Name = 'neural'; Dir = $appDir; Args = @('-m', 'unittest', 'test_neural', '-v'); Silent = $true }
+    @{ Name = 'voice'; Dir = $appDir; Args = @('-m', 'unittest', 'test_voice', '-v'); Silent = $true }
+    @{ Name = 'mcp'; Dir = $appDir; Args = @('-m', 'unittest', 'test_mcp', '-v'); Silent = $true }
+    @{ Name = 'memory'; Dir = $appDir; Args = @('-m', 'unittest', 'test_memory', '-v'); Silent = $true }
+    @{ Name = 'scrub'; Dir = $appDir; Args = @('-m', 'unittest', 'test_scrub', '-v'); Silent = $true }
+    @{ Name = 'escalate'; Dir = $appDir; Args = @('-m', 'unittest', 'test_escalate', '-v'); Silent = $true }
     @{ Name = 'model'; Dir = $appDir; Args = @('-m', 'unittest', 'test_local_model', '-v'); Silent = $true }
     @{ Name = 'parity'; Dir = $root; Args = @('tools\test_parity.py', '-v'); Silent = $true }
     @{ Name = 'engine'; Dir = $appDir; Args = @('-m', 'unittest', 'test_engine', '-v'); Silent = $false }

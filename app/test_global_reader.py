@@ -11,11 +11,16 @@ manager attaches are the whole point and Tk cannot write them.
     python -m unittest test_global_reader -v
 """
 
+import base64
+import copy
 import ctypes
 import gc
+import html
 import json
+import re
 import subprocess
 import sys
+import tempfile
 import time
 import tkinter as tk
 import unittest
@@ -23,6 +28,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 import global_reader
+import pacing
 import reading
 import settings
 import training
@@ -208,6 +214,7 @@ class GlobalReaderBehaviour(unittest.TestCase):
         self.app.prefs["auto_read_clipboard"] = False
         self.app.prefs["summary_mode"] = False
         self.app.prefs["auto_read_max_chars"] = settings.DEFAULTS["auto_read_max_chars"]
+        self.app.prefs["adaptive_pace"] = copy.deepcopy(settings.ADAPTIVE_PACE_DEFAULTS)
         self.app._on_close()
         self.assertFalse(self.app.engine.alive)
         # Tk only tears its interpreter down when the object is finally freed,
@@ -1634,6 +1641,369 @@ class GlobalReaderBehaviour(unittest.TestCase):
         self.assertTrue(self.app.queue_dropped)
         self.assertIn("oldest dropped", self.app.tray.tooltip_text())
         self.app.stop()
+
+
+    # ---------------------------------------------------------- adaptive pace
+
+    PACE_TEXT = (
+        "The committee met on Tuesday and agreed on the plan. The p-value was "
+        "0.05, so the ANOVA result held; heteroscedasticity was not an issue.\n\n"
+        "Everyone went home early after that."
+    )
+
+    def _record_protocol(self):
+        """Every SPEAK, SSML and RATE line the speech server is sent, verbatim.
+        Below engine.speak on purpose: the claim is about bytes on the pipe."""
+        lines = []
+        original = self.app.engine._send
+
+        def recording(*fields):
+            if fields and fields[0] in ("SPEAK", "SSML", "RATE"):
+                lines.append("|".join(fields))
+            original(*fields)
+
+        self.app.engine._send = recording
+        return lines
+
+    @staticmethod
+    def _heard(line):
+        """What a protocol line says out loud: the text, or the SSML stripped."""
+        kind, _bar, payload = line.partition("|")
+        text = base64.b64decode(payload).decode("utf-8")
+        return html.unescape(re.sub(r"<[^>]+>", "", text)) if kind == "SSML" else text
+
+    def _adaptive(self, on):
+        section = copy.deepcopy(settings.ADAPTIVE_PACE_DEFAULTS)
+        section["enabled"] = on
+        self.app.prefs["adaptive_pace"] = section
+
+    def test_adaptive_off_hands_the_engine_byte_identical_input(self):
+        """Toggle off is today, byte for byte: one SPEAK per piece, carrying
+        exactly the piece, and no SSML and no rate change on the way."""
+        self._adaptive(False)
+        expected = ["SPEAK|" + base64.b64encode(p.encode("utf-8")).decode("ascii")
+                    for p in reading.plan(self.PACE_TEXT, summary=False).sentences]
+        lines = self._record_protocol()
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        pump(self.app, 45, lambda: self.app.state_name == "idle")
+        self.assertEqual(self.app.state_name, "idle")
+        self.assertEqual(lines, expected)
+        self.assertIsNone(self.app.pacer)
+
+    def test_adaptive_on_paces_every_chunk_but_the_first(self):
+        self._adaptive(True)
+        pieces = reading.plan(self.PACE_TEXT, summary=False).sentences
+        lines = self._record_protocol()
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        self.assertEqual(self.app.state_name, "idle")
+        self.assertEqual([line.split("|")[0] for line in lines],
+                         ["SPEAK"] + ["SSML"] * (len(pieces) - 1))
+        self.assertEqual([self._heard(line) for line in lines], pieces)
+        # The last piece sits after a blank line: a paragraph pause first.
+        last = base64.b64decode(lines[-1].split("|")[1]).decode("utf-8")
+        self.assertTrue(last.startswith("<break"), last)
+
+    def test_a_brief_with_adaptive_on_picks_the_same_sentences(self):
+        """Addendum 7: pace applies to what a brief says; what a brief picks
+        is the scorer's business and does not move."""
+        plan = reading.plan(SUMMARY_FIXTURE, summary=True, source="hotkey",
+                            summarizer=self._fresh_summarizer("hotkey"))
+        self.assertTrue(plan.summarized)
+
+        self._adaptive(True)
+        lines = self._record_protocol()
+        uttered = self._brief_and_drain(SUMMARY_FIXTURE)
+        self.assertEqual(self.app.last_spoken["pieces"], plan.sentences)
+        self.assertEqual(self.app.last_training["selected"], list(plan.indices))
+        speech = [line for line in lines if not line.startswith("RATE")]
+        self.assertEqual(speech[0].split("|")[0], "SPEAK")
+        self.assertTrue(all(line.startswith("SSML|") for line in speech[1:]))
+        expected = list(plan.sentences)
+        expected[0] = f"{reading.BRIEF_CUE} {expected[0]}"
+        expected[-1] = f"{expected[-1]} " + reading.BRIEF_END.format(
+            kept=plan.n_output, total=plan.n_input)
+        self.assertEqual([self._heard(line) for line in speech], expected)
+        # Only the first goes through engine.speak(); the rest are SSML.
+        self.assertEqual(uttered, expected[:1])
+
+    def test_a_replay_of_a_paced_read_says_the_same_words(self):
+        self._adaptive(True)
+        lines = self._record_protocol()
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        first = [self._heard(line) for line in lines if not line.startswith("RATE")]
+        mark = len(lines)
+        self.app.replay_last()
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        again = [self._heard(line) for line in lines[mark:] if not line.startswith("RATE")]
+        self.assertEqual(again, first)
+
+    def test_a_replay_follows_the_toggle_as_it_is_now(self):
+        """Replay plays at the current voice and speed, and pace is part of
+        speed: a flat read replays paced once the toggle is on, and a paced
+        read replays flat once it is off."""
+        self._adaptive(False)
+        lines = self._record_protocol()
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        flat = [line for line in lines if not line.startswith("RATE")]
+        self.assertTrue(all(line.startswith("SPEAK|") for line in flat))
+
+        self._adaptive(True)
+        mark = len(lines)
+        self.app.replay_last()
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        paced = [line for line in lines[mark:] if not line.startswith("RATE")]
+        self.assertEqual([line.split("|")[0] for line in paced],
+                         ["SPEAK"] + ["SSML"] * (len(paced) - 1))
+        self.assertEqual([self._heard(line) for line in paced],
+                         [self._heard(line) for line in flat])
+        # The paragraph break was remembered from the original read.
+        last = base64.b64decode(paced[-1].split("|")[1]).decode("utf-8")
+        self.assertTrue(last.startswith("<break"), last)
+
+        self._adaptive(False)
+        mark = len(lines)
+        self.app.replay_last()
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        self.assertEqual([line for line in lines[mark:] if not line.startswith("RATE")], flat,
+                         "a replay with the toggle off was not the flat read, byte for byte")
+
+    def test_a_paced_replay_steps_from_the_speed_set_now(self):
+        self._adaptive(True)
+        self.app.set_rate(3)
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+
+        self.app.set_rate(6)
+        lines = self._record_protocol()
+        self.app.replay_last()
+        pump(self.app, 60, lambda: self.app.state_name == "idle")
+        cfg = self.app.prefs["adaptive_pace"]
+        ssml = [line for line in lines if line.startswith("SSML|")]
+        self.assertTrue(ssml)
+        for i, line in enumerate(ssml, start=1):
+            body = base64.b64decode(line.split("|")[1]).decode("utf-8")
+            step = pacing.choose_step(self.app.pacer.scores[i].multiplier, 6,
+                                      cfg["min_multiplier"], cfg["max_multiplier"])
+            self.assertEqual(self.app.pacer.steps[i], step)
+            if step:
+                self.assertIn(pacing.prosody_open(step), body)
+            breaks = re.findall(r"<break time='(\d+)ms'/>", body)
+            pace = self.app.pacer.scores[i]
+            wanted = ([pace.pause_before_ms] if pace.pause_before_ms else []) +                 [ms for _at, ms in pace.breaks]
+            self.assertEqual([int(b) for b in breaks],
+                             [pacing._request_ms(ms, 6 + step) for ms in wanted])
+
+    def test_adaptive_pace_toggles_from_the_tray_and_persists(self):
+        balloons = []
+        self.app.tray.notify = (
+            lambda title, message, warning=False: balloons.append(message)
+        )
+        self._adaptive(False)
+        rate = self.app.prefs["rate"]
+        self.assertNotEqual(self._menu_state(tray.CMD_ADAPTIVE), MENU_ITEM_MISSING)
+
+        self.app._handle_menu(tray.CMD_ADAPTIVE)
+        self.assertTrue(self.app.prefs["adaptive_pace"]["enabled"])
+        self.assertTrue(settings.load()["adaptive_pace"]["enabled"])
+        self.assertTrue(self.app.tray.snapshot()["adaptive_pace"])
+        self.assertTrue(self._menu_state(tray.CMD_ADAPTIVE) & tray.MF_CHECKED)
+
+        self.app._handle_menu(tray.CMD_ADAPTIVE)
+        self.assertFalse(settings.load()["adaptive_pace"]["enabled"])
+        self.assertFalse(self._menu_state(tray.CMD_ADAPTIVE) & tray.MF_CHECKED)
+        self.assertEqual(balloons, ["Adaptive pace on", "Adaptive pace off"])
+        # The speed setting is the anchor and is never what the toggle moves.
+        self.assertEqual(self.app.prefs["rate"], rate)
+        self.assertEqual(settings.load()["adaptive_pace"]["weights"],
+                         settings.ADAPTIVE_PACE_DEFAULTS["weights"])
+
+    def test_skip_to_next_logs_the_chunk_without_its_text(self):
+        self._adaptive(True)
+        log = self.app.summarizer.log_path
+        before = len(log.read_text("utf-8").splitlines()) if log.exists() else 0
+        self.app.speak(self.PACE_TEXT, "clipboard")
+        self.app.pacer.join(5)
+        self.app.skip_to_next()
+        pump(self.app, 5, lambda: self.app.state_name == "idle")
+        rows = [json.loads(line) for line in log.read_text("utf-8").splitlines()[before:]]
+        events = {row["event"]: row for row in rows}
+        feedback = events["pace_feedback"]
+        self.assertEqual(feedback["action"], "next_queued")
+        self.assertEqual(feedback["source"], "hotkey")
+        self.assertIn(feedback["rarity_bucket"], ("none", "low", "high"))
+        self.assertIn(feedback["length_bucket"], ("short", "medium", "long"))
+        self.assertIsInstance(feedback["has_numbers"], bool)
+        self.assertIsInstance(feedback["multiplier"], float)
+        self.assertIn("pace_read", events)
+        raw = log.read_text("utf-8")
+        for word in ("committee", "heteroscedasticity", "Tuesday", "ANOVA"):
+            self.assertNotIn(word, raw)
+
+    # ------------------------------------------------- clipboard restore, whole
+
+    def _write_formats(self, formats):
+        """Put raw (format, bytes) pairs on the clipboard, nothing else."""
+        hwnd = self.app.winfo_id()
+        for _attempt in range(20):
+            if user32.OpenClipboard(hwnd):
+                break
+            time.sleep(0.05)
+        else:
+            raise RuntimeError("another process is holding the clipboard open")
+        try:
+            user32.EmptyClipboard()
+            for fmt, data in formats:
+                user32.SetClipboardData(fmt, _moveable(data))
+        finally:
+            user32.CloseClipboard()
+        self.app.update()
+
+    def _capture_with(self, selection):
+        """Ctrl+Alt+R end to end, with the copy the focused app would make
+        stood in for: no real Ctrl+C is ever sent to a real window."""
+        def fake_copy():
+            if selection is not None:
+                self._write_formats([(global_reader.CF_UNICODETEXT,
+                                      selection.encode("utf-16-le") + bytes(2))])
+
+        real = global_reader.send_copy
+        global_reader.send_copy = fake_copy
+        try:
+            self.app._capture_selection()
+            pump(self.app, 5, lambda: self.app._restore_job is None
+                 and self.app._saved_formats is None
+                 and self.app._own_clip_to is not None)
+        finally:
+            global_reader.send_copy = real
+        self.app.stop()
+        self.app.update()
+
+    def _rich_clipboard(self):
+        html_format = user32.RegisterClipboardFormatW("HTML Format")
+        private = user32.RegisterClipboardFormatW("ReadAloud.Test.Opaque")
+        CF_DIB = 8
+        header = (40).to_bytes(4, "little") + (1).to_bytes(4, "little", signed=True) * 2 \
+            + (1).to_bytes(2, "little") + (32).to_bytes(2, "little") + bytes(24)
+        return [
+            (global_reader.CF_UNICODETEXT, "rich text".encode("utf-16-le") + bytes(2)),
+            (html_format, b"Version:0.9\r\n<b>rich</b> text\x00"),
+            (CF_DIB, header + b"\x10\x20\x30\xff"),
+            (private, bytes(range(256))),
+        ]
+
+    def _formats_by_id(self, snapshot):
+        return {fmt: data for fmt, data in snapshot}
+
+    def test_a_capture_puts_back_every_format_not_just_the_text(self):
+        """An image, the HTML behind rich text, and an app's private format
+        all come back after Ctrl+Alt+R, byte for byte."""
+        original = self._rich_clipboard()
+        self._write_formats(original)
+        before = self._formats_by_id(global_reader.snapshot_clipboard(self.app.winfo_id()))
+        for fmt, data in original:
+            self.assertEqual(before[fmt][:len(data)], data)
+
+        self._capture_with("The selected sentence to read.")
+
+        after = self._formats_by_id(global_reader.snapshot_clipboard(self.app.winfo_id()))
+        for fmt, data in original:
+            self.assertIn(fmt, after, f"format {fmt} was not restored")
+            self.assertEqual(after[fmt][:len(data)], data, f"format {fmt} came back changed")
+        self.assertEqual(self.app._read_clipboard(), "rich text")
+
+    def test_a_capture_with_nothing_selected_restores_too(self):
+        original = self._rich_clipboard()
+        self._write_formats(original)
+        self._capture_with(None)
+        after = self._formats_by_id(global_reader.snapshot_clipboard(self.app.winfo_id()))
+        for fmt, data in original:
+            self.assertEqual(after.get(fmt, b"")[:len(data)], data)
+
+    def test_an_empty_clipboard_is_empty_again_after_a_capture(self):
+        """It used to keep the copied selection, which the user never put there."""
+        self._write_formats([])
+        self._capture_with("A selection that must not stay behind.")
+        self.assertEqual(global_reader.snapshot_clipboard(self.app.winfo_id()), [])
+        self.assertFalse(global_reader.clipboard_has_text())
+
+    def test_reading_the_clipboard_never_changes_it(self):
+        """Ctrl+Alt+C only reads: nothing to restore, because nothing moves."""
+        self._write_formats(self._rich_clipboard())
+        seq = tray.clipboard_sequence()
+        self.app._handle_hotkey(global_reader.HOTKEY_CLIPBOARD)
+        self.app.update()
+        self.assertEqual(self.app.state_name, "speaking")
+        self.app.stop()
+        self.assertEqual(tray.clipboard_sequence(), seq, "Ctrl+Alt+C wrote to the clipboard")
+
+
+class SingleInstance(unittest.TestCase):
+    """A second launch finds the first, says so, and leaves: no reader is
+    built, so no hotkey is registered and the clipboard is never opened.
+    Needs no app of its own, so it runs whether or not the tray is up."""
+
+    def test_a_second_launch_builds_nothing_and_leaves(self):
+        built, warned = [], []
+        real = (global_reader.GlobalReader, global_reader.warn_already_running,
+                global_reader.claim_single_instance)
+        handle, _already = real[2]()
+        try:
+            global_reader.GlobalReader = lambda *a, **k: built.append(1)
+            global_reader.warn_already_running = lambda: warned.append(1)
+            seq = tray.clipboard_sequence()
+            self.assertEqual(global_reader.main(), 0)
+            self.assertEqual(tray.clipboard_sequence(), seq)
+        finally:
+            (global_reader.GlobalReader, global_reader.warn_already_running,
+             global_reader.claim_single_instance) = real
+            global_reader.release_single_instance(handle)
+        self.assertEqual(built, [], "a second copy built the reader")
+        self.assertEqual(warned, [1], "a second copy left without saying why")
+
+    def test_a_real_second_process_says_so_and_touches_no_clipboard(self):
+        handle, _already = global_reader.claim_single_instance()
+        try:
+            seq = tray.clipboard_sequence()
+            second = subprocess.run(
+                [sys.executable, str(Path(global_reader.__file__).resolve())],
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(tray.clipboard_sequence(), seq,
+                             "the second copy wrote to the clipboard")
+        finally:
+            global_reader.release_single_instance(handle)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("already running", second.stdout.lower())
+
+
+class AutoReadDefault(unittest.TestCase):
+    """Auto-read reads everything you copy. Off unless you turn it on."""
+
+    def setUp(self):
+        self._real = settings.SETTINGS_PATH
+        settings.SETTINGS_PATH = Path(tempfile.mkdtemp()) / "settings.json"
+
+    def tearDown(self):
+        settings.SETTINGS_PATH = self._real
+
+    def test_off_in_code_and_in_a_fresh_file(self):
+        self.assertFalse(settings.DEFAULTS["auto_read_clipboard"])
+        self.assertFalse(settings.load()["auto_read_clipboard"])   # no file yet
+        settings.save(settings.load())
+        self.assertFalse(json.loads(settings.SETTINGS_PATH.read_text("utf-8"))
+                         ["auto_read_clipboard"])
+
+    def test_only_the_toggle_ever_turns_it_on(self):
+        """Every place the reader assigns the setting, found in the source."""
+        source = Path(global_reader.__file__).read_text("utf-8")
+        writes = re.findall(r'self\.prefs\["auto_read_clipboard"\]\s*=\s*(.+)', source)
+        self.assertEqual(writes, ["on"], writes)
+        toggle = source[source.index("def toggle_auto_read"):]
+        toggle = toggle[:toggle.index("\n    def ", 10)]
+        self.assertIn('on = not self.prefs["auto_read_clipboard"]', toggle)
 
 
 if __name__ == "__main__":

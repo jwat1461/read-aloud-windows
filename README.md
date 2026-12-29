@@ -5,7 +5,9 @@ Chrome extension that reads highlighted text on any page, and a background
 listener that reads the selected text in **any** application.
 
 Everything uses the speech engine already built into Windows. No API keys, no
-accounts, no network calls, no pip installs.
+accounts, no network calls, no pip installs. The one exception is the
+[optional AI voices](#ai-voices-optional), which you install yourself, and
+[talking to Claude](#voice-commands-optional), which sends what you say to Watson to Anthropic.
 
 ---
 
@@ -249,6 +251,41 @@ clock, and no graph ranking — TextRank and its relatives order by node inserti
 and sum floats non-associatively, so near-tied sentences can swap places between
 runs, which would make the whole thing untestable.
 
+### Adaptive pace (experimental, off)
+
+Reads the way a good reader would: a little slower through a sentence with a
+rare word in it the first time that word appears, with a short pause after
+numbers, acronyms, symbols and code, stretched clause pauses in long
+sentences, and a longer breath at a paragraph or a heading. Plain prose goes a
+little faster. Turn it on with **Adaptive pace** in the tray menu or the
+checkbox under the speed slider in the desktop app. There is no hotkey.
+
+Your speed setting stays the anchor: each sentence moves between 0.80× and
+1.25× of it. SAPI only has whole speed steps, so at the default range that is
+five speeds (about 0.80, 0.89, 1.0, 1.11 and 1.23×). The first sentence of a
+read always goes out at your normal speed, so nothing waits on the scorer.
+Summaries and briefs are paced too, but what they pick does not change.
+
+Every weight lives in the `adaptive_pace` section of `settings.json`. A missing
+section means the defaults, and a bad value is rejected on its own with a
+warning. Pauses are in milliseconds as heard, and anything under 75 is
+rejected, because SAPI cannot render it. See how a text would be paced without
+speaking it:
+
+```powershell
+python tools\pace_report.py page.txt --show 5
+```
+
+Pacing writes two kinds of rows to `summary_log.jsonl`, neither with any text:
+one per read (`pace_read`: multiplier spread, clamp hits, speed steps, scoring
+time) and one per seek or skip (`pace_feedback`: rarity, numbers and length
+buckets, and the multiplier of the sentence you skipped from).
+
+Word rarity comes from `app\word_freq_en.txt`, the top 50,000 English words
+from [wordfreq](https://github.com/rspeer/wordfreq). That file is CC BY-SA 4.0
+(see its header). `tools\make_word_freq.py` regenerates it; the app never
+imports wordfreq.
+
 ### Summary mode with a local model (optional, off)
 
 If you run [Ollama](https://ollama.com) locally, summary mode can hand the text
@@ -477,6 +514,157 @@ Windows also has a second, larger set of voices used by the modern speech
 platform, which `System.Speech` does not see. The Chrome extension often lists
 more voices than the desktop app for that reason — Chrome talks to both.
 
+### AI voices (optional)
+
+More natural voices from [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M),
+running on your own machine. Needs Python 3.12:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\install_ai_voice.ps1
+```
+
+This is the one part of the app that installs packages and downloads anything:
+about 354 MB of model into `models\`, once. After that, restart Read Aloud and
+pick an **AI …** voice from the voice list or the tray menu. The first read
+after choosing one waits while the model loads. Adaptive pace keeps its pauses
+with an AI voice but not its speed changes.
+
+### Voice commands (optional, off)
+
+Needs the AI voices installed, plus:
+
+```powershell
+.venv\Scripts\python -m pip install faster-whisper==1.2.1 uiautomation==2.0.29
+.venv\Scripts\python -c "from faster_whisper.utils import download_model; download_model('base.en', output_dir='models/whisper-base.en')"
+```
+
+Restart Read Aloud Anywhere, then pick a mode under **Voice commands** in the
+tray menu:
+
+- **Hold Ctrl+Alt+V to talk** - the mic is open only while you hold the keys.
+  Reading pauses while you speak. No wake phrase needed.
+- **Always listening** - start with **"Hey Watson"**. Say just the name and
+  it answers "Yes?"; your next sentence then needs no wake phrase. The same
+  goes for about 8 seconds after it finishes an answer, for one follow-up of
+  three words or more (or a command such as "read the page").
+
+| Say | It does |
+|---|---|
+| read the page | Reads the selection, or the text of the window in front |
+| read this | Reads the selection |
+| stop / pause / resume / next | Controls the reading |
+| anything else (three words or more) | Claude answers while the Claude app is open; the local model answers offline when it is closed |
+| local, ... | Answered on this computer only; Claude never sees it |
+| ask Claude ... | Claude answers it itself |
+| ask Claude that | Passes the last question the local model answered on to Claude, unless you asked it with "local" |
+| new chat | Starts both conversations afresh |
+
+Speech is recognised on this computer and audio is never saved. If it mishears
+a command, **Voice commands > Teach** remembers that wording in
+`%APPDATA%\ReadAloud\voice_commands.json`.
+
+**Local answers** need [Ollama](https://ollama.com) running. The model is
+`chat_model` in `settings.json`, `llama3.1:8b` by default. It answers when the
+Claude desktop app is closed (quit from the tray, not just the window), when
+Claude cannot be reached, and for greetings Claude hands to it. It is loaded
+when voice commands are switched on. Small local models get facts and numbers
+wrong more often than Claude. "local, ..." depends on the word being heard
+correctly: if it is misheard, the question goes to Claude.
+
+**Talking to Claude** needs [Claude Code](https://claude.com/claude-code) signed in.
+Your question's text goes to Anthropic and counts against your plan. It runs
+with every tool and extension off, so it can only answer. These conversations
+are separate from the chats in the Claude desktop window.
+
+Through speakers the mic also hears the reading, so headphones work best.
+
+If a command seems to go nowhere, set `"voice_debug": true` in
+`settings.json` (with the reader closed). It logs what the listener reports to
+`%APPDATA%\ReadAloud\voice.log`, including the words of anything said to
+Watson.
+
+### What Claude never sees
+
+Before anything goes to Claude, `app\scrub.py` swaps private details for
+placeholders such as `[EMAIL_1]`, and swaps them back in the reply before it is
+spoken. Claude sees "write to [EMAIL_1]"; you hear the real address.
+
+| Layer | Hides |
+|---|---|
+| Patterns | emails, phone numbers, Social Security numbers, card numbers, bank and account numbers, API keys and tokens, private key blocks, street addresses, VINs, passwords you say aloud |
+| Your list | any word or phrase in `"private_terms": ["...", "..."]` in `settings.json`, whatever its case |
+| Names | names of people you know, found by the local model (4 second limit) |
+
+- It covers everything sent: your question, the note about a local answer, and
+  what Watson remembers. There is one place in the code that sends, and it
+  scrubs first.
+- Ordinary numbers, dates and prices are left alone.
+- A placeholder keeps its meaning for one conversation. The list of what each
+  one stands for is held in memory only, never saved or logged, and "new chat"
+  clears it.
+- If scrubbing fails, nothing is sent and the local model answers instead.
+- If only the name check is down (Ollama closed, or slow to load), the question
+  is still sent with the other two layers, and the status line says so.
+- It is a filter, not a guarantee: a detail in a shape it does not know can get
+  through. For anything that must not leave, say "local, ...".
+
+How well it does is measured, not assumed. `tools\scrub_eval_make.py` builds 351
+invented examples (251 with something private, 100 ordinary questions), written
+by someone who had not seen the scrubber, and split in two before any tuning.
+`python tools\scrub_eval.py --split tune --names` scores one half. The other
+half was scored once, on 23 December 2026: 96 of 103 structured details caught
+(93.2%), 11 of 11 names, and 0 of 50 ordinary questions changed. Email, phone,
+Social Security, card, VIN and private-key examples were all caught; one account
+number, two keys, one address and three passwords were missed. Those seven
+shapes were fixed afterwards and have their own tests, but that half has now
+been seen, so there is no second honest score from it.
+
+That ordinary set turned out to be too easy, so a second one is harder:
+`tools\scrub_ordinary_hard.json` holds 200 everyday questions written to tempt the
+patterns, by an agent that never saw the scrubber. `python tools\scrub_ordinary_hard.py
+--split tune` scores the odd half. The even half was scored once: 4 of 100 changed with
+patterns alone, 6 of 100 with the name check on. All were well-known addresses (221B
+Baker Street, 10 Downing Street), a song title and the month May taken for a name. A
+street address is hidden whether or not it is famous; the reply is restored either way,
+but Claude cannot answer a question about a place it cannot see.
+
+### When a local job gets stuck (optional, off)
+
+`app\escalate.py` lets a background job that runs on the local model ask Claude
+for help when it is stuck. It is a building block: nothing in the app uses it
+yet, and it is off until `"escalation_enabled": true` is in `settings.json`.
+
+- **Stuck is decided by plain rules, not by a model:** its answer failed its
+  check twice, it ran out of time, or it gave the same answer twice in a row.
+- **One way out.** The task, what was tried and why it is stuck go through the
+  same scrubber as everything else said to Claude.
+- **Claude's answer is checked** with the check the local answer failed. With no
+  check the result is "unverified", never "solved".
+- **Limits:** `"escalation_per_task": 1` and `"escalation_per_day": 20`. At a
+  limit the job stops and reports that it is stuck.
+- **"local, ..." never escalates.** A spoken task only escalates after a yes.
+- **The watcher** (`app\watcher.py`) writes one line per task to
+  `%APPDATA%\ReadAloud\escalations.jsonl`: time, agent, task type, local model,
+  reason, seconds, result. No question or answer text. If it cannot write its
+  log, escalation stops.
+- `python tools\escalation_report.py` shows where the local models keep getting
+  stuck, once there are 20 events.
+
+### Claude Desktop
+
+`app\mcp_server.py` lets Claude read text aloud when you ask it to. Add it to
+`claude_desktop_config.json` (Settings > Developer > Edit config), then restart
+Claude:
+
+```json
+"mcpServers": {
+  "read-aloud": {
+    "command": "python",
+    "args": ["C:\\path\\to\\texttospech\\app\\mcp_server.py"]
+  }
+}
+```
+
 ---
 
 ## Testing
@@ -487,7 +675,8 @@ powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Quiet     # no sound, no
 powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Browser   # extension DOM suite
 ```
 
-315 tests across eight suites:
+Twelve suites. `neural`, `voice` and `mcp` cover the AI voices, voice
+commands and the Claude Desktop connection with no model or sound:
 
 | Suite | Tests | What it covers |
 |---|---|---|
@@ -495,12 +684,13 @@ powershell -ExecutionPolicy Bypass -File run_tests.ps1 -Browser   # extension DO
 | `summary` | 118 | The extractive summarizer: bypasses, negation windows, determinism, the rules file and its migration, the score log, the corpus snapshot |
 | `model` | 29 | The optional Ollama tier against a real local stub server: request shape, warm-up, every failure mode |
 | `parity` | 5 | The Python and JavaScript chunkers produce identical sentences |
-| `engine` | 11 | Live round trip against the PowerShell SAPI server, including WAV output |
-| `app` | 25 | Drives the real Tk window: playback, highlighting, seeking, settings, the summary pane |
-| `global` | 98 | Real system hotkeys and tray icon, menu commands, clipboard capture and contention, auto-read and its queue, single-instance guard, window-class lifetime, summary mode, the brief and its duplicate guard, replay, training capture |
+| `pacing` | 45 | Adaptive pace: the scorer and its signals, term normalization, SAPI steps, break correction, the SSML offset map, the settings section |
+| `engine` | 15 | Live round trip against the PowerShell SAPI server, including WAV output; paced SSML, heard break lengths and SpeakProgress mapped back to source words |
+| `app` | 29 | Drives the real Tk window: playback, highlighting, seeking, settings, the summary pane, adaptive pace on and off |
+| `global` | 104 | Real system hotkeys and tray icon, menu commands, clipboard capture and contention, auto-read and its queue, single-instance guard, window-class lifetime, summary mode, the brief and its duplicate guard, replay, training capture, adaptive pace |
 | `dom` | 18 | Extension text extraction, DOM range mapping and highlighting, in Chrome |
 
-`summary` and `model` are silent and need nothing running: the Ollama tests
+`summary`, `pacing` and `model` are silent and need nothing running: the Ollama tests
 start their own HTTP server on 127.0.0.1 and point the client at it, so the
 connection, both timeouts and the JSON handling are genuinely exercised rather
 than mocked. The corpus snapshot in `app/test_summary_snapshot.json` records
@@ -596,3 +786,15 @@ into `chrome://` pages, the Chrome Web Store, or PDFs.
 **Nothing reads on one particular site.** Some pages render text inside a canvas
 or a cross-origin frame that extensions cannot reach. Copy the text and use the
 popup's paste box.
+
+## What Watson remembers
+
+Each question and answer is saved on this computer in `WatsonMemory` in your
+user folder, encrypted so only your Windows account can open it. A new session
+starts with the last 20 messages and a running summary (`memory.md`, plain
+text, written by the local model). Anything asked with "Hey Watson, local ..."
+is never sent to Claude and is left out of the summary. Delete the folder to
+forget everything, or set `"memory_folder": ""` in `settings.json` to turn it
+off. Claude's own command line also keeps plain-text transcripts under
+`.claude\projects`.
+

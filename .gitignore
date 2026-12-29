@@ -32,3 +32,10 @@ extension.pem
 # repo writing one relative to its working directory. Unanchored on purpose,
 # so it matches at any depth.
 corpus.jsonl
+
+# optional AI voices
+.venv/
+models/
+
+# Scrubber eval data: invented, but key-shaped. Rebuilt by tools/scrub_eval_make.py
+tools/scrub_eval_data.json

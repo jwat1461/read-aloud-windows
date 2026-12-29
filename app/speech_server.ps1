@@ -7,6 +7,7 @@
 #   RATE|<-10..10>             -> OK|RATE
 #   VOLUME|<0..100>            -> OK|VOLUME
 #   SPEAK|<b64 utf8 text>      -> OK|SPEAK
+#   SSML|<b64 ssml body>       -> OK|SPEAK  (wrapped in <speak> here, see below)
 #   PAUSE                      -> OK|PAUSE
 #   RESUME                     -> OK|RESUME
 #   STOP                       -> OK|STOP
@@ -16,6 +17,11 @@
 # Any failure replies ERR|<message>.
 #
 # Text is base64-encoded so newlines, pipes and non-ASCII survive the line protocol.
+#
+# SSML acknowledges as SPEAK because to a client it is one: the same utterance,
+# with a pace. The <speak> element is added here, not by the client, because
+# SAPI requires xml:lang and picks a voice to match it; only this side knows
+# the current voice's culture. pacing.SPEAK_OPEN must stay identical to $open.
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -70,6 +76,14 @@ while ($running -and $null -ne ($line = [Console]::In.ReadLine())) {
                 if ($synth.State -eq 'Paused') { $synth.Resume() }
                 $synth.SpeakAsyncCancelAll()
                 $prompt = $synth.SpeakAsync((ConvertFrom-B64 $parts[1]))
+                Send-Line 'OK|SPEAK'
+            }
+            'SSML' {
+                if ($synth.State -eq 'Paused') { $synth.Resume() }
+                $synth.SpeakAsyncCancelAll()
+                $open = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='" +
+                    $synth.Voice.Culture.Name + "'>"
+                $prompt = $synth.SpeakSsmlAsync($open + (ConvertFrom-B64 $parts[1]) + '</speak>')
                 Send-Line 'OK|SPEAK'
             }
             'PAUSE' {

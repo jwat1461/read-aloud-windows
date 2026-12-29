@@ -26,6 +26,7 @@ import threading
 HOST = "127.0.0.1"
 PORT = 11434
 PATH = "/api/generate"
+CHAT_PATH = "/api/chat"
 
 # Set separately on purpose: reaching a process on this machine either happens
 # at once or is not going to, while generating 200 tokens legitimately takes a
@@ -69,7 +70,8 @@ def warmed_models() -> set[str]:
         return set(_warmed)
 
 
-def _post(payload: dict, read_timeout: float | None = None) -> dict:
+def _post(payload: dict, read_timeout: float | None = None,
+          path: str = PATH) -> dict:
     body = json.dumps(payload).encode("utf-8")
     connection = http.client.HTTPConnection(HOST, PORT, timeout=CONNECT_TIMEOUT)
     try:
@@ -79,7 +81,7 @@ def _post(payload: dict, read_timeout: float | None = None) -> dict:
             READ_TIMEOUT if read_timeout is None else read_timeout
         )
         connection.request(
-            "POST", PATH, body, {"Content-Type": "application/json"}
+            "POST", path, body, {"Content-Type": "application/json"}
         )
         raw = connection.getresponse().read()
     except (OSError, socket.timeout, http.client.HTTPException) as exc:
@@ -98,7 +100,22 @@ def _post(payload: dict, read_timeout: float | None = None) -> dict:
     return parsed
 
 
-def warm_up(model: str = DEFAULT_MODEL) -> bool:
+def chat(messages: list[dict], model: str,
+         read_timeout: float = 90.0) -> str:
+    """The next turn of a conversation, or raise Unavailable. The long timeout
+    covers a first question that has to load the model."""
+    reply = _post({"model": model, "messages": messages, "stream": False,
+                   "keep_alive": KEEP_ALIVE,
+                   "options": {"num_predict": 300}}, read_timeout, CHAT_PATH)
+    message = reply.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        raise Unavailable(str(reply.get("error") or "no answer in the reply"))
+    return content
+
+
+def warm_up(model: str = DEFAULT_MODEL,
+            read_timeout: float | None = None) -> bool:
     """Ask Ollama to load the model and hold it, once per session.
 
     An empty prompt makes Ollama resident without generating anything, so the
@@ -111,7 +128,7 @@ def warm_up(model: str = DEFAULT_MODEL) -> bool:
 
     try:
         _post({"model": model, "prompt": "", "stream": False,
-               "keep_alive": KEEP_ALIVE})
+               "keep_alive": KEEP_ALIVE}, read_timeout)
         return True
     except Unavailable:
         # Leave it marked: a machine without Ollama should not be re-probed

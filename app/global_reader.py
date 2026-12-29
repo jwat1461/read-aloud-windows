@@ -40,12 +40,15 @@ from pathlib import Path
 from tkinter import ttk
 
 import chunker
+import pacing
 import reading
 import settings
 import summarize
 import tray
 import training
 from speech_engine import SpeechEngine, SpeechError
+from voice_commands import COMMANDS as VOICE_COMMANDS
+from voice_control import VoiceControl
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -261,6 +264,96 @@ AUTO_READ_QUEUE_MAX = 20
 AUTO_READ_TAIL = "and more."
 
 
+# ------------------------------------------------------- clipboard snapshots
+# Ctrl+Alt+R and Ctrl+Alt+B copy the selection through the clipboard, so they
+# have to put back whatever was there, all of it: an image, copied files, or
+# the HTML and RTF behind rich text, not only its plain text.
+
+GMEM_MOVEABLE = 0x0002
+user32.EnumClipboardFormats.restype = wintypes.UINT
+user32.EnumClipboardFormats.argtypes = [wintypes.UINT]
+user32.EmptyClipboard.restype = wintypes.BOOL
+user32.SetClipboardData.restype = wintypes.HANDLE
+user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+kernel32.GlobalFree.restype = wintypes.HGLOBAL
+kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+
+# Formats whose data is a GDI handle rather than memory; they cannot be copied
+# as bytes. A bitmap is not lost, because Windows offers every bitmap as CF_DIB
+# too and rebuilds CF_BITMAP from it. A metafile (a vector drawing copied from
+# Office, say) has no memory form, and is the one thing a capture drops.
+_HANDLE_FORMATS = {2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E}
+_GDI_OBJECT_FIRST, _GDI_OBJECT_LAST = 0x0300, 0x03FF
+# A format bigger than this is skipped rather than held in memory; a 300 MB
+# spreadsheet copy is not worth stalling the reader for.
+SNAPSHOT_FORMAT_MAX = 32 * 1024 * 1024
+
+
+def _open_clipboard(hwnd) -> bool:
+    for _attempt in range(CLIPBOARD_READ_TRIES):
+        if user32.OpenClipboard(hwnd):
+            return True
+        time.sleep(CLIPBOARD_READ_WAIT_S)
+    return False
+
+
+def snapshot_clipboard(hwnd) -> list[tuple[int, bytes]] | None:
+    """Every memory-backed format on the clipboard, copied out, in order.
+
+    An empty list is an empty clipboard. None means it could not be opened,
+    which is not the same thing, and a caller must not "restore" to empty.
+    """
+    if not _open_clipboard(hwnd):
+        return None
+    try:
+        formats: list[tuple[int, bytes]] = []
+        fmt = 0
+        while True:
+            fmt = user32.EnumClipboardFormats(fmt)
+            if not fmt:
+                break
+            if fmt in _HANDLE_FORMATS or _GDI_OBJECT_FIRST <= fmt <= _GDI_OBJECT_LAST:
+                continue
+            handle = user32.GetClipboardData(fmt)
+            if not handle:
+                continue
+            size = kernel32.GlobalSize(handle)
+            if not size or size > SNAPSHOT_FORMAT_MAX:
+                continue
+            pointer = kernel32.GlobalLock(handle)
+            if not pointer:
+                continue
+            try:
+                formats.append((fmt, ctypes.string_at(pointer, size)))
+            finally:
+                kernel32.GlobalUnlock(handle)
+        return formats
+    finally:
+        user32.CloseClipboard()
+
+
+def restore_clipboard(hwnd, formats: list[tuple[int, bytes]]) -> bool:
+    """Put a snapshot back exactly, empty included. False if it could not."""
+    if not _open_clipboard(hwnd):
+        return False
+    try:
+        user32.EmptyClipboard()
+        for fmt, data in formats:
+            handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            if not handle:
+                continue
+            pointer = kernel32.GlobalLock(handle)
+            ctypes.memmove(pointer, data, len(data))
+            kernel32.GlobalUnlock(handle)
+            # On success the clipboard owns the memory; only a refusal is ours.
+            if not user32.SetClipboardData(fmt, handle):
+                kernel32.GlobalFree(handle)
+        return True
+    finally:
+        user32.CloseClipboard()
+
 def cap_text(text: str, limit: int) -> str:
     """Trim a runaway copy and say so, rather than reading for an hour."""
     if limit <= 0 or len(text) <= limit:
@@ -298,6 +391,10 @@ class GlobalReader(tk.Tk):
         self.index = 0
         self.scope = ""
         self.cue_pending = False
+        # Adaptive pace for the last read. Kept after it finishes so a replay
+        # of the same pieces is paced the same way; logged once, at the end.
+        self.pacer: pacing.Pacer | None = None
+        self._pacer_logged = False
         self.awaiting_speak_ack = False
         self._announcing = False
         self._closing = False
@@ -306,6 +403,7 @@ class GlobalReader(tk.Tk):
         self._restore_job: str | None = None
         self._auto_job: str | None = None
         self._saved_clipboard: str | None = None
+        self._saved_formats: list[tuple[int, bytes]] | None = None
 
         # Auto-read: a queue of clipboard texts waiting their turn, plus the
         # bookkeeping that keeps our own clipboard writes out of it.
@@ -372,6 +470,7 @@ class GlobalReader(tk.Tk):
         )
         self.tray.start()
         self.tray.ready.wait(timeout=5)
+        self.voice_control = VoiceControl(self)
         self._push_snapshot()
 
         self._report_hotkey_failures()
@@ -529,7 +628,11 @@ class GlobalReader(tk.Tk):
         """Give the tray thread what it needs to draw its menu and tooltip."""
         if not hasattr(self, "tray"):
             return
+        control = getattr(self, "voice_control", None)
         self.tray.set_snapshot(
+            listen_available=bool(control and control.available),
+            listen_mode=self.prefs["voice_mode"],
+            unmatched=control.unmatched if control else None,
             voices=list(self.voice_box.cget("values")),
             voice=self.voice_var.get(),
             rate=int(round(self.rate_var.get())),
@@ -538,6 +641,7 @@ class GlobalReader(tk.Tk):
             status=self.status_var.get(),
             auto_read=bool(self.prefs["auto_read_clipboard"]),
             summary_mode=bool(self.prefs["summary_mode"]),
+            adaptive_pace=self._adaptive_on(),
             queued=len(self.auto_queue),
             queue_dropped=self.queue_dropped,
             can_replay=self.last_spoken is not None,
@@ -611,7 +715,7 @@ class GlobalReader(tk.Tk):
 
     # ------------------------------------------------------------- clipboard
 
-    def _read_clipboard(self) -> str:
+    def _read_clipboard(self, tries: int = CLIPBOARD_READ_TRIES) -> str:
         """The clipboard as text, or "" when there is genuinely nothing there.
 
         A read that failed is not an empty clipboard. Tk raises the same
@@ -621,13 +725,13 @@ class GlobalReader(tk.Tk):
         will say whether text is on the clipboard without opening it, so retry
         only while it says yes -- an empty clipboard still comes back at once.
         """
-        for attempt in range(CLIPBOARD_READ_TRIES):
+        for attempt in range(tries):
             try:
                 return self.clipboard_get(type="STRING")
             except tk.TclError:
                 if not clipboard_has_text():
                     return ""
-                if attempt < CLIPBOARD_READ_TRIES - 1:
+                if attempt < tries - 1:
                     time.sleep(CLIPBOARD_READ_WAIT_S)
         return ""
 
@@ -660,6 +764,9 @@ class GlobalReader(tk.Tk):
         """
         self._capture_brief = brief
         self._begin_own_clipboard()
+        # Every format, so an image or rich text comes back whole; the text
+        # alone is kept too, as the fallback if the snapshot cannot be put back.
+        self._saved_formats = snapshot_clipboard(self.winfo_id())
         self._saved_clipboard = self._read_clipboard()
         try:
             self.clipboard_clear()
@@ -672,7 +779,11 @@ class GlobalReader(tk.Tk):
 
     def _collect_copy(self, waited: int) -> None:
         brief = self._capture_brief
-        text = self._read_clipboard()
+        # One try per poll: this loop is already the retry. The full retry here
+        # cost 0.36 s a poll whenever nothing was selected -- Tk's own cleared
+        # clipboard still claims to hold text -- so "No text selected", and
+        # the user's clipboard coming back, took five seconds instead of one.
+        text = self._read_clipboard(tries=1)
         if text.strip():
             self._restore_clipboard_later()
             self._capture_brief = False
@@ -707,6 +818,11 @@ class GlobalReader(tk.Tk):
 
     def _restore_clipboard(self) -> None:
         self._restore_job = None
+        formats, self._saved_formats = self._saved_formats, None
+        if formats is not None and restore_clipboard(self.winfo_id(), formats):
+            self._saved_clipboard = None
+            self._end_own_clipboard()
+            return
         if self._saved_clipboard:
             try:
                 self.clipboard_clear()
@@ -813,6 +929,26 @@ class GlobalReader(tk.Tk):
             else "Summary mode is off"
         )
 
+    def _adaptive_on(self) -> bool:
+        return bool(self.prefs["adaptive_pace"]["enabled"])
+
+    def toggle_adaptive_pace(self) -> None:
+        """The tray item, and deliberately the only switch: no hotkey. Off
+        takes effect from the next sentence; on, from the next read."""
+        section = dict(self.prefs["adaptive_pace"])
+        section["enabled"] = not section["enabled"]
+        self.prefs["adaptive_pace"] = section
+        settings.save(self.prefs)
+        message = "Adaptive pace on" if section["enabled"] else "Adaptive pace off"
+        self.tray.notify("Read Aloud Anywhere", message)
+        self._set_status(message)
+
+    def _log_pacer(self) -> None:
+        if self.pacer is not None and not self._pacer_logged:
+            self._pacer_logged = True
+            self.pacer.join(timeout=1.0)
+            pacing.log(pacing.read_record(self.pacer, "hotkey"), self.summarizer.log_path)
+
     def brief_selection(self) -> None:
         """Ctrl+Alt+B — summarize the selection once and say it.
 
@@ -856,6 +992,11 @@ class GlobalReader(tk.Tk):
         """Ctrl+Alt+N — drop what is playing and start the next queued item."""
         if self.state_name == "idle" and not self.auto_queue:
             return
+        if self.pacer is not None and self.state_name != "idle":
+            pacing.log(
+                pacing.feedback_record(self.pacer, self.index, "next_queued", "hotkey"),
+                self.summarizer.log_path,
+            )
         self.engine.stop()
         self._finish()
 
@@ -909,6 +1050,11 @@ class GlobalReader(tk.Tk):
             else None
         )
         self._brief = brief and plan.summarized
+        self._log_pacer()
+        self.pacer = None
+        if self._adaptive_on():
+            self.pacer = pacing.for_read(plan.text, plan.pieces, self.prefs["adaptive_pace"])
+            self._pacer_logged = False
         self.index = 0
         self.state_name = "speaking"
         if brief and plan.summarized:
@@ -933,6 +1079,9 @@ class GlobalReader(tk.Tk):
             # that ignored it would be the one useless thing it could do.
             "voice": self.prefs["voice"],
             "rate": int(self.prefs["rate"]),
+            # Where paragraph and heading breaks sat, so a replay can be
+            # paced even when the original read was not.
+            "bounds": pacing.boundaries(plan.text, [(s, e) for s, e, _p in plan.pieces]),
         }
 
         # An example is only worth tuning against when the scorer actually
@@ -982,6 +1131,14 @@ class GlobalReader(tk.Tk):
         self.index = 0
         self.state_name = "speaking"
         self.scope = f"{stored['scope']} (replay)"
+        # Pace follows the toggle as it is now, like voice and speed do: a
+        # fresh pacer when it is on, none when it is off, whatever the
+        # original read did.
+        self._log_pacer()
+        self.pacer = None
+        if self._adaptive_on():
+            self.pacer = pacing.Pacer(self.pieces, stored["bounds"], self.prefs["adaptive_pace"])
+            self._pacer_logged = False
         summarize.log_run(
             {
                 "timestamp": summarize.now_iso(),
@@ -1076,6 +1233,7 @@ class GlobalReader(tk.Tk):
             return
         self.awaiting_speak_ack = True
         spoken = self.pieces[self.index]
+        cue = trailer = ""
         if self.cue_pending:
             # Prefixed to the utterance, not inserted into `pieces`: a second
             # engine.speak() would cancel the first, and a fake sentence would
@@ -1086,9 +1244,20 @@ class GlobalReader(tk.Tk):
         if self.brief_trailer and self.index == len(self.pieces) - 1:
             # Appended for the same reason the cue is prefixed, and consumed so
             # that resuming the last sentence cannot say it twice.
+            trailer = self.brief_trailer
             spoken = f"{spoken} {self.brief_trailer}"
             self.brief_trailer = None
-        self.engine.speak(spoken)
+        rendered = None
+        # matches(): a replay hands back the same pieces and is paced like the
+        # original; anything else read through here is not this pacer's.
+        if (self.pacer is not None and self._adaptive_on()
+                and self.pacer.matches(self.pieces)):
+            kind, rendered = self.pacer.utterance(
+                self.index, int(self.prefs["rate"]), prefix=cue, suffix=trailer)
+        if rendered is not None:
+            self.engine.speak_ssml(rendered.body)
+        else:
+            self.engine.speak(spoken)
         status = f"Reading {self.scope} — sentence {self.index + 1} of {len(self.pieces)}"
         if self.auto_queue:
             status += f" · {len(self.auto_queue)} queued"
@@ -1132,6 +1301,7 @@ class GlobalReader(tk.Tk):
             self._capture_selection()
 
     def _finish(self, advance: bool = True) -> None:
+        self._log_pacer()
         self.state_name = "idle"
         self.pieces = []
         self.index = 0
@@ -1218,6 +1388,8 @@ class GlobalReader(tk.Tk):
             self.skip_to_next()
         elif command == tray.CMD_SUMMARY:
             self.toggle_summary_mode()
+        elif command == tray.CMD_ADAPTIVE:
+            self.toggle_adaptive_pace()
         elif command == tray.CMD_BRIEF:
             self.brief_clipboard()
         elif command == tray.CMD_FULL:
@@ -1236,6 +1408,11 @@ class GlobalReader(tk.Tk):
             self.toggle_pause()
         elif command == tray.CMD_STOP:
             self.stop()
+        elif command in tray.CMD_LISTEN:
+            self.voice_control.set_mode(tray.CMD_LISTEN[command])
+        elif tray.CMD_TEACH_BASE <= command < tray.CMD_TEACH_BASE + len(VOICE_COMMANDS):
+            self.voice_control.teach(
+                list(VOICE_COMMANDS)[command - tray.CMD_TEACH_BASE])
         elif command == tray.CMD_QUIT:
             self.quit_app()
         elif tray.CMD_VOICE_BASE <= command < tray.CMD_VOICE_BASE + 500:
@@ -1314,6 +1491,8 @@ class GlobalReader(tk.Tk):
         except queue.Empty:
             pass
 
+        self.voice_control.poll()
+
         if self.state_name == "speaking" and not self.awaiting_speak_ack:
             self.engine.poll_state()
 
@@ -1353,6 +1532,10 @@ class GlobalReader(tk.Tk):
         settings.save(self.prefs)
         try:
             self.tray.stop()
+        except Exception:
+            pass
+        try:
+            self.voice_control.shutdown()
         except Exception:
             pass
         try:

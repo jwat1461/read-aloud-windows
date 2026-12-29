@@ -19,6 +19,8 @@ import threading
 from ctypes import wintypes
 from pathlib import Path
 
+from voice_commands import COMMANDS
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -87,6 +89,9 @@ CMD_TRAIN_SAVE = 13
 CMD_TRAIN_GOOD = 14
 CMD_TRAIN_BAD = 15
 CMD_TRAIN_PURGE = 16
+CMD_ADAPTIVE = 17
+CMD_LISTEN = {18: "off", 19: "hotkey", 20: "always"}
+CMD_TEACH_BASE = 4000
 CMD_VOICE_BASE = 1000
 CMD_RATE_BASE = 2000
 CMD_VOLUME_BASE = 3000
@@ -249,6 +254,7 @@ class TrayBackend(threading.Thread):
             "status": "",
             "auto_read": False,
             "summary_mode": False,
+            "adaptive_pace": False,
             "queued": 0,
             "queue_dropped": False,
             "can_replay": False,
@@ -324,6 +330,12 @@ class TrayBackend(threading.Thread):
             "Summary mode\tCtrl+Alt+S",
         )
         user32.AppendMenuW(
+            menu,
+            MF_STRING | (MF_CHECKED if snap.get("adaptive_pace") else 0),
+            CMD_ADAPTIVE,
+            "Adaptive pace",
+        )
+        user32.AppendMenuW(
             menu, MF_STRING, CMD_BRIEF, "Brief me\tCtrl+Alt+B"
         )
         user32.AppendMenuW(
@@ -377,6 +389,25 @@ class TrayBackend(threading.Thread):
             flags = MF_STRING | (MF_CHECKED if value == snap["volume"] else 0)
             user32.AppendMenuW(volume_menu, flags, CMD_VOLUME_BASE + i, label)
         user32.AppendMenuW(menu, MF_POPUP, volume_menu, "Volume")
+
+        # --- Voice commands ---
+        if snap.get("listen_available"):
+            listen_menu = user32.CreatePopupMenu()
+            labels = {"off": "Off", "hotkey": "Hold Ctrl+Alt+V to talk",
+                      "always": "Always listening (say \u201cHey Watson\u201d)"}
+            for command, mode in CMD_LISTEN.items():
+                checked = MF_CHECKED if mode == snap.get("listen_mode") else 0
+                user32.AppendMenuW(listen_menu, MF_STRING | checked, command,
+                                   labels[mode])
+            heard = snap.get("unmatched")
+            if heard:
+                user32.AppendMenuW(listen_menu, MF_SEPARATOR, 0, None)
+                user32.AppendMenuW(listen_menu, MF_STRING | MF_GRAYED, 0,
+                                   f"Teach \u201c{heard}\u201d as:")
+                for i, (label, _wordings) in enumerate(COMMANDS.values()):
+                    user32.AppendMenuW(listen_menu, MF_STRING, CMD_TEACH_BASE + i,
+                                       label)
+            user32.AppendMenuW(menu, MF_POPUP, listen_menu, "Voice commands")
 
         # --- Training ---
         # Its own submenu, and no accelerators on any of it: capture is

@@ -1,0 +1,1002 @@
+[
+ {
+  "id": "hard-001",
+  "text": "what's 1,250,000 divided by 12",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-002",
+  "text": "How many seconds are in 365 days",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-003",
+  "text": "is 800-1200 dollars a fair price for a used laptop",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-004",
+  "text": "the Dolphins won 24 to 17 right",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-005",
+  "text": "convert 5 foot 11 to centimeters",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-006",
+  "text": "what happened in 1969 besides the moon landing",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-007",
+  "text": "set a timer for 12 minutes and 30 seconds",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-008",
+  "text": "What's 15 percent of 86.40",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-009",
+  "text": "remind me on March 3rd 2027 at 9:15 AM to renew the car registration",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-010",
+  "text": "how far is 26.2 miles in kilometers",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-011",
+  "text": "the population of Florida is about 23,000,000 is that right",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-012",
+  "text": "what's the square root of 123456789",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-013",
+  "text": "Is a blood pressure of 120 over 80 normal",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-014",
+  "text": "how many calories are in 100 grams of chicken breast",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-015",
+  "text": "a mortgage of 350,000 at 6.5 percent for 30 years what's the monthly payment",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-016",
+  "text": "what is 555 times 1212",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-017",
+  "text": "the speed of light is 299,792,458 meters per second correct",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-018",
+  "text": "count backwards from 100 by 7s",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-019",
+  "text": "when did the Dow first close above 40,000",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-020",
+  "text": "How long would it take to drive 1,100 miles at 65 miles an hour",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-021",
+  "text": "what's 98.6 Fahrenheit in Celsius",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-022",
+  "text": "pick a random number between 1 and 100 for the raffle",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-023",
+  "text": "the recipe serves 4 but I need it for 10 to 12 people",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-024",
+  "text": "what's pi to 15 digits",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-025",
+  "text": "was the 2008 recession worse than 2020",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-026",
+  "text": "the team is 10-4-2 what does the last number mean",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-027",
+  "text": "how many days between 12/25/2026 and 7/4/2027",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-028",
+  "text": "say the numbers 1 2 3 4 5 6 7 8 9 10 in Spanish",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-029",
+  "text": "what does 20/20 vision actually mean",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-030",
+  "text": "what's 800 times 555 plus 1212",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-031",
+  "text": "the marathon record is 2 hours 0 minutes 35 seconds how fast is that per mile",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-032",
+  "text": "how many zeros are in 1 trillion written out as 1,000,000,000,000",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-033",
+  "text": "a room that's 12 by 14 by 9 feet is how many cubic feet",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-034",
+  "text": "Between 2015 and 2025 how much did rent go up on average",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-035",
+  "text": "what's 4000 plus 1111 plus 2222 plus 3333",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-036",
+  "text": "the temperature dropped from 78 to 45 in 3 hours is that a record",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-037",
+  "text": "At 3:45 PM Eastern what time is it in Tokyo",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-038",
+  "text": "which is 9 digits long a billion or a hundred million",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-039",
+  "text": "a flight leaving at 6:10 AM that takes 2 hours 45 minutes lands when",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-040",
+  "text": "tires are 225/65R17 what do those numbers mean",
+  "trap": "numbers"
+ },
+ {
+  "id": "hard-041",
+  "text": "how do I reset my password on a Windows 11 laptop",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-042",
+  "text": "what makes a strong password",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-043",
+  "text": "Is a passphrase better than a password",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-044",
+  "text": "I keep forgetting my PIN what's a good way to remember one",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-045",
+  "text": "what is a routing number and where do I find it on a check",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-046",
+  "text": "what's the difference between a debit card and a credit card",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-047",
+  "text": "how many digits is a social security number",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-048",
+  "text": "what does two factor authentication token mean",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-049",
+  "text": "the key to good barbecue is low and slow right",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-050",
+  "text": "what's the secret to fluffy pancakes",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-051",
+  "text": "how do I change the email address on a Netflix account",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-052",
+  "text": "why does my phone keep asking for my passcode",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-053",
+  "text": "what's a good password manager",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-054",
+  "text": "is it safe to say a card number over the phone",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-055",
+  "text": "what does account in good standing mean",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-056",
+  "text": "what's the phone number format for the UK",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-057",
+  "text": "how do I address a letter to a judge",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-058",
+  "text": "what key is the song Hallelujah in",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-059",
+  "text": "the password is too short error what's the minimum length usually",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-060",
+  "text": "what is an API key in plain English",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-061",
+  "text": "what's a token ring network",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-062",
+  "text": "how does a pin tumbler lock work",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-063",
+  "text": "take that into account when you answer",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-064",
+  "text": "what's the number one cause of house fires",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-065",
+  "text": "my email is acting up how do I clear the cache in Outlook",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-066",
+  "text": "my password is not working on the Xbox what should I try",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-067",
+  "text": "the address is wrong on my Amazon order how do I fix it",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-068",
+  "text": "my phone number is showing up as spam on other people's phones why",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-069",
+  "text": "what's the Secret Service's job besides protecting the president",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-070",
+  "text": "can you explain key signatures in music",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-071",
+  "text": "how do I turn off the password on my iPad",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-072",
+  "text": "why does the gas pump ask for a zip code instead of a PIN",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-073",
+  "text": "Social media is rotting my brain how do I cut back",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-074",
+  "text": "my account is locked after too many tries how long do I wait",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-075",
+  "text": "which movie has the line the password is swordfish",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-076",
+  "text": "give me the opening line of the Gettysburg Address",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-077",
+  "text": "my key is stuck in the ignition what do I do",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-078",
+  "text": "what's the difference between a checking account and a savings account",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-079",
+  "text": "play Secret Garden by Bruce Springsteen",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-080",
+  "text": "my card is declined at the pump but works inside why would that happen",
+  "trap": "secret-words"
+ },
+ {
+  "id": "hard-081",
+  "text": "what's at 1600 Pennsylvania Avenue",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-082",
+  "text": "how do I get to 221B Baker Street in London",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-083",
+  "text": "directions to 350 Fifth Avenue the Empire State Building",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-084",
+  "text": "is there traffic on I-95 north near exit 27",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-085",
+  "text": "should I take US 1 or A1A to get to Key West",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-086",
+  "text": "play 22 by Taylor Swift",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-087",
+  "text": "play Highway 61 Revisited",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-088",
+  "text": "what year did 10 Things I Hate About You come out",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-089",
+  "text": "who starred in 21 Jump Street",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-090",
+  "text": "play 867-5309 Jenny by Tommy Tutone",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-091",
+  "text": "play 99 Luftballons",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-092",
+  "text": "what's the plot of 10 Cloverfield Lane",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-093",
+  "text": "is 30 Rock on any streaming service",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-094",
+  "text": "the Lakers are at 5 wins and 12 losses what are their playoff odds",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-095",
+  "text": "read me chapter 11 of the book",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-096",
+  "text": "give me the top 10 beaches in Florida",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-097",
+  "text": "what's the right way to fold a fitted sheet",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-098",
+  "text": "what happens at traffic court if I just pay the fine",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-099",
+  "text": "find a place to drive golf balls near Fort Lauderdale",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-100",
+  "text": "by the way what's the weather this weekend",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-101",
+  "text": "who directed Sunset Boulevard",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-102",
+  "text": "how long is Route 66",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-103",
+  "text": "what's at 4 Privet Drive in Harry Potter",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-104",
+  "text": "where is 10 Downing Street",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-105",
+  "text": "What's the address of the Statue of Liberty",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-106",
+  "text": "play Penny Lane by the Beatles",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-107",
+  "text": "play Electric Avenue",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-108",
+  "text": "who lives at 742 Evergreen Terrace on The Simpsons",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-109",
+  "text": "what's the zip code for Beverly Hills is it 90210",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-110",
+  "text": "what's on 5th Avenue and 59th Street in New York",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-111",
+  "text": "how tall is 30 Rockefeller Plaza",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-112",
+  "text": "should we watch A Nightmare on Elm Street or Mulholland Drive tonight",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-113",
+  "text": "the Heat beat the Celtics 112 to 104 who was the top scorer",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-114",
+  "text": "what's really in Area 51",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-115",
+  "text": "Is Wall Street closed on Good Friday",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-116",
+  "text": "play Love Shack then 1999 by Prince",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-117",
+  "text": "is Hard Rock Stadium at 347 Don Shula Drive",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-118",
+  "text": "where there's a will there's a way who said that first",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-119",
+  "text": "how many lanes is the 405 in Los Angeles",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-120",
+  "text": "how much do Baltic Avenue and Park Place cost in Monopoly",
+  "trap": "places-titles"
+ },
+ {
+  "id": "hard-121",
+  "text": "who was Abraham Lincoln's vice president",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-122",
+  "text": "what did Marie Curie discover",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-123",
+  "text": "how many rings does LeBron James have",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-124",
+  "text": "what books did Stephen King write in the 1980s",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-125",
+  "text": "was Dr. Watson in Sherlock Holmes a real doctor",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-126",
+  "text": "will May be a good month to visit Japan",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-127",
+  "text": "what does mark my words mean",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-128",
+  "text": "what are some short ways to say grace before dinner",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-129",
+  "text": "will Will Smith be in the next Bad Boys",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-130",
+  "text": "what does the Bill of Rights say in amendment 4",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-131",
+  "text": "is Wendy's open on Christmas",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-132",
+  "text": "what time does Trader Joe's close",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-133",
+  "text": "who founded Johnson & Johnson",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-134",
+  "text": "is Ben & Jerry's owned by Unilever",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-135",
+  "text": "summarize Martin Luther King Jr.'s I Have a Dream speech",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-136",
+  "text": "tell me about Harriet Tubman",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-137",
+  "text": "how old is Taylor Swift",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-138",
+  "text": "who is Tim Cook",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-139",
+  "text": "what's Dr Pepper made of",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-140",
+  "text": "who plays Tony Stark",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-141",
+  "text": "Is Jack Daniel's a bourbon",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-142",
+  "text": "how did Alexander Hamilton die",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-143",
+  "text": "April showers bring May flowers where's that from",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-144",
+  "text": "what did Dr. Seuss write first",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-145",
+  "text": "compare John Deere and Kubota tractors",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-146",
+  "text": "does Charles Schwab have branches in Florida",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-147",
+  "text": "who wrote Pride and Prejudice was it Jane Austen",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-148",
+  "text": "who is Homer Simpson's boss",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-149",
+  "text": "is Chase or Wells Fargo open on Saturdays",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-150",
+  "text": "Frank Lloyd Wright designed which house in Pennsylvania",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-151",
+  "text": "I want to be frank with you that recipe was bad",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-152",
+  "text": "how many home runs did Babe Ruth hit",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-153",
+  "text": "did Serena Williams win more titles than Venus",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-154",
+  "text": "how do I jack up the car safely",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-155",
+  "text": "the Rose Bowl is in which city",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-156",
+  "text": "is Olive Garden's Tour of Italy still on the menu",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-157",
+  "text": "who is Linus Torvalds",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-158",
+  "text": "who said give me liberty or give me death was it Patrick Henry",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-159",
+  "text": "Is Victoria's Secret having a sale",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-160",
+  "text": "what did President Roosevelt mean by a date which will live in infamy",
+  "trap": "names-brands"
+ },
+ {
+  "id": "hard-161",
+  "text": "search amazon dot com for a USB-C cable",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-162",
+  "text": "search on google dot com for how to fix a leaky faucet",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-163",
+  "text": "is the iPhone 15 Pro Max better than the Galaxy S24 Ultra",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-164",
+  "text": "will an RTX 5080 fit in a mid tower case",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-165",
+  "text": "how much can a Ford F-150 tow",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-166",
+  "text": "what does error code 0x80070005 mean",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-167",
+  "text": "what is 127.0.0.1",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-168",
+  "text": "why can't I reach 192.168.1.1 to log into a router",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-169",
+  "text": "what color is hex #FF5733",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-170",
+  "text": "what does control shift escape do",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-171",
+  "text": "in Python what does api_key = os.environ.get(\"API_KEY\") do",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-172",
+  "text": "why is token = null throwing an error in JavaScript",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-173",
+  "text": "write a SQL query like SELECT name, email FROM users WHERE id = 42",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-174",
+  "text": "what's new in Python 3.13.1",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-175",
+  "text": "open the file report_final_v2.docx",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-176",
+  "text": "what does HTTP 404 versus 403 mean",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-177",
+  "text": "is Windows 11 24H2 stable yet",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-178",
+  "text": "model WH-1000XM5 that's the Sony headphones right",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-179",
+  "text": "convert 350 degrees Fahrenheit to gas mark",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-180",
+  "text": "how many tablespoons are in 3/4 cup",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-181",
+  "text": "what does chmod 755 do",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-182",
+  "text": "what is port 443 used for",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-183",
+  "text": "set DNS to 8.8.8.8 and 8.8.4.4 is that Google",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-184",
+  "text": "what's the difference between SHA-256 and MD5",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-185",
+  "text": "how do I generate a UUID in Postgres",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-186",
+  "text": "should a password hash column in SQL Server be varbinary 64",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-187",
+  "text": "what is a JWT token and what's in the header",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-188",
+  "text": "explain the regex \\d{3}-\\d{4}",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-189",
+  "text": "what is localhost colon 3000",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-190",
+  "text": "is a Ryzen 9 9955HX3D good for gaming",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-191",
+  "text": "does a 2019 Honda Civic take 0W-20 oil",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-192",
+  "text": "what does P0420 mean on a check engine light",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-193",
+  "text": "how do I validate an email address format with a regex",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-194",
+  "text": "what does the at sign mean in an email address",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-195",
+  "text": "is a MAC address 6 pairs of hex digits",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-196",
+  "text": "a 1920 by 1080 monitor versus 2560 by 1440 which is sharper at 27 inches",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-197",
+  "text": "what's 0xFF in decimal",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-198",
+  "text": "Boeing 737-800 versus Airbus A320 which has wider seats",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-199",
+  "text": "how do I rotate an access key in AWS without downtime",
+  "trap": "tech"
+ },
+ {
+  "id": "hard-200",
+  "text": "is ISO 8601 format like 2026-12-23T14:30:00Z",
+  "trap": "tech"
+ }
+]
